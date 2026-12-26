@@ -51,6 +51,7 @@ function manifest() {
     host_permissions: [
       'https://lrclib.net/*',
       'https://api.lyrics.ovh/*',
+      'https://music.163.com/*',
       'https://music.youtube.com/*',
       'https://www.youtube.com/*',
       'https://open.spotify.com/*',

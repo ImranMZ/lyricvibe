@@ -8,6 +8,7 @@ import {
   type Settings,
 } from '../core/storage';
 import { AppearanceSection } from './sections/Appearance';
+import { SourcesSection } from './sections/SourcesSection';
 import { SyncSection } from './sections/SyncSection';
 import { CacheSection } from './sections/CacheSection';
 import { ShortcutsSection } from './sections/ShortcutsSection';
@@ -15,6 +16,7 @@ import { AboutSection } from './sections/AboutSection';
 
 const NAV = [
   { id: 'appearance', label: 'Appearance', icon: '✦' },
+  { id: 'sources', label: 'Lyrics sources', icon: '♪' },
   { id: 'sync', label: 'Sync offsets', icon: '⇄' },
   { id: 'cache', label: 'Cache & data', icon: '◫' },
   { id: 'shortcuts', label: 'Shortcuts', icon: '⌘' },
@@ -167,6 +169,7 @@ function App() {
           )}
 
           <AppearanceSection settings={settings} onSave={onSave} />
+          <SourcesSection settings={settings} onSave={onSave} />
           <SyncSection />
           <CacheSection />
           <ShortcutsSection />

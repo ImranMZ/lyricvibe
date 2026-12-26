@@ -1,5 +1,6 @@
 import type { LyricsPayload } from './lyrics/model';
 import type { Platform } from './platform';
+import type { LyricsProvider } from './lyrics/model';
 import { sanitizeHints, type TrackHints } from './track/hints';
 import { THEME_IDS, type ThemeId } from './themes';
 
@@ -49,7 +50,7 @@ export interface CacheSummary {
   trackKey: string;
   title: string;
   artist: string;
-  provider: 'LRCLIB' | 'lyrics.ovh';
+  provider: LyricsProvider;
   synced: boolean;
   cachedAt: number;
   bytes: number;

@@ -28,8 +28,17 @@ export interface LyricLine {
   source: 'enhanced' | 'line' | 'plain';
 }
 
+export type LyricsProvider = 'LRCLIB' | 'lyrics.ovh' | 'NetEase';
+
+/** Display name for a lyrics provider id (unknown/legacy values fall back to LRCLIB). */
+export function providerLabel(provider: string): string {
+  if (provider === 'lyrics.ovh') return 'lyrics.ovh';
+  if (provider === 'NetEase') return 'NetEase';
+  return 'LRCLIB';
+}
+
 export interface LyricsDoc {
-  provider: 'LRCLIB' | 'lyrics.ovh';
+  provider: LyricsProvider;
   synced: boolean;
   lines: LyricLine[];
   rawSynced?: string;
@@ -73,7 +82,7 @@ export interface LyricsPayload {
     album: string;
     durationMs: number;
     trackKey: string;
-    provider: 'LRCLIB' | 'lyrics.ovh';
+    provider: LyricsProvider;
     hasWordTiming: boolean;
     synced: boolean;
   };

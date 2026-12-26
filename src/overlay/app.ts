@@ -1,4 +1,4 @@
-import type { LyricsPayload, LyricLine } from '../core/lyrics/model';
+import { providerLabel, type LyricsPayload, type LyricLine } from '../core/lyrics/model';
 import { parseLrc } from '../core/lyrics/lrc';
 import { prepareLyrics } from '../core/lyrics/prepare';
 import { buildSnapshot, type SyncSnapshot } from '../core/sync/engine';
@@ -54,10 +54,6 @@ type AnyRenderer = StageRenderer | FlowRenderer;
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
-}
-
-function providerLabel(provider: string): string {
-  return provider === 'lyrics.ovh' ? 'lyrics.ovh' : 'LRCLIB';
 }
 
 /**

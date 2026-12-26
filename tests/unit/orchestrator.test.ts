@@ -57,7 +57,12 @@ function response(data: unknown, status = 200): Awaited<ReturnType<FetchLike>> {
 
 function makeDeps(
   fetchImpl: FetchLike,
-  opts: { detectTimeoutMs?: number; lrclibBreaker?: CircuitBreaker } = {},
+  opts: {
+    detectTimeoutMs?: number;
+    lrclibBreaker?: CircuitBreaker;
+    neteaseBreaker?: CircuitBreaker;
+    neteaseEnabled?: boolean;
+  } = {},
 ) {
   const local = memoryArea();
   const session = memoryArea();
@@ -69,10 +74,13 @@ function makeDeps(
     breakers: {
       lrclib: opts.lrclibBreaker ?? new CircuitBreaker({ name: 'lrclib', threshold: 5 }),
       ovh: new CircuitBreaker({ name: 'ovh', threshold: 5 }),
+      netease: opts.neteaseBreaker ?? new CircuitBreaker({ name: 'netease', threshold: 5 }),
     },
     fetchImpl,
     now,
     detectTimeoutMs: opts.detectTimeoutMs,
+    // Legacy scenarios exercise LRCLIB -> lyrics.ovh with the optional third source off.
+    neteaseEnabled: opts.neteaseEnabled ?? false,
   };
   return { deps, local, session, negArea };
 }
@@ -338,5 +346,134 @@ describe('getLyricsForTrack - detect deadline and empty input', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(await deps.cache.list()).toEqual([]);
     expect(deps.negative.size()).toBe(0);
+  });
+});
+
+describe('getLyricsForTrack - NetEase third source', () => {
+  const NETEASE_LRC =
+    '[00:00.000] 作词 : The Band\n[00:01.00]Hello world\n[00:04.50]Second line';
+
+  function neteaseSearch(id = 1874585362): Record<string, unknown> {
+    return {
+      code: 200,
+      result: {
+        songs: [
+          {
+            id,
+            name: 'My Song',
+            artists: [{ name: 'The Band' }],
+            album: { name: 'Album' },
+            duration: 200_000,
+          },
+        ],
+      },
+    };
+  }
+
+  function neteaseLyric(lrc: string): Record<string, unknown> {
+    return { code: 200, lrc: { lyric: lrc } };
+  }
+
+  it('uses NetEase between LRCLIB and lyrics.ovh, caches it, and serves the cache next time', async () => {
+    const fetchImpl = vi.fn<FetchLike>(async (url) => {
+      if (url.includes('lrclib.net')) return response({}, 404);
+      if (url.includes('music.163.com/api/cloudsearch/pc')) return response(neteaseSearch());
+      if (url.includes('music.163.com/api/song/lyric')) return response(neteaseLyric(NETEASE_LRC));
+      return response({}, 404);
+    });
+    const { deps, local } = makeDeps(fetchImpl, { neteaseEnabled: true });
+
+    const out = await getLyricsForTrack(makeHints(), deps);
+    expect(out.ok).toBe(true);
+    if (out.ok) {
+      expect(out.payload.track).toMatchObject({
+        title: 'My Song',
+        artist: 'The Band',
+        album: 'Album',
+        trackKey: KEY,
+        provider: 'NetEase',
+        synced: true,
+      });
+      // The credit line is stripped before the payload is built.
+      expect(out.payload.rawSynced).toBe('[00:01.00]Hello world\n[00:04.50]Second line');
+      expect(out.payload.rawPlain).toBe('');
+    }
+    expect(fetchImpl.mock.calls.some(([url]) => url.includes('api.lyrics.ovh'))).toBe(false);
+    expect(await deps.cache.get(KEY)).toMatchObject({
+      provider: 'NetEase',
+      synced: true,
+      rawSynced: '[00:01.00]Hello world\n[00:04.50]Second line',
+      rawPlain: '',
+      cachedAt: 5000,
+    });
+    expect(local.data[CACHE_PREFIX + KEY]).toBeDefined();
+    expect(deps.negative.has(KEY)).toBe(false);
+
+    const callsBefore = fetchImpl.mock.calls.length;
+    const again = await getLyricsForTrack(makeHints(), deps);
+    expect(again.ok).toBe(true);
+    if (again.ok) expect(again.payload.track.provider).toBe('NetEase');
+    expect(fetchImpl.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('skips NetEase entirely when the setting is disabled', async () => {
+    const fetchImpl = vi.fn<FetchLike>(async (url) => {
+      if (url.includes('api.lyrics.ovh')) return response({ lyrics: LONG_PLAIN });
+      return response({}, 404);
+    });
+    const { deps } = makeDeps(fetchImpl, { neteaseEnabled: false });
+
+    const out = await getLyricsForTrack(makeHints(), deps);
+    expect(out.ok).toBe(true);
+    if (out.ok) expect(out.payload.track.provider).toBe('lyrics.ovh');
+    expect(fetchImpl.mock.calls.some(([url]) => url.includes('music.163.com'))).toBe(false);
+  });
+
+  it('falls through to lyrics.ovh when NetEase has no usable lyrics', async () => {
+    const fetchImpl = vi.fn<FetchLike>(async (url) => {
+      if (url.includes('music.163.com/api/cloudsearch/pc')) return response(neteaseSearch());
+      if (url.includes('music.163.com/api/song/lyric')) return response(neteaseLyric(''));
+      if (url.includes('api.lyrics.ovh')) return response({ lyrics: LONG_PLAIN });
+      return response({}, 404);
+    });
+    const { deps } = makeDeps(fetchImpl, { neteaseEnabled: true });
+
+    const out = await getLyricsForTrack(makeHints(), deps);
+    expect(out.ok).toBe(true);
+    if (out.ok) expect(out.payload.track.provider).toBe('lyrics.ovh');
+    expect(fetchImpl.mock.calls.some(([url]) => url.includes('music.163.com'))).toBe(true);
+  });
+
+  it('skips a degraded NetEase circuit and still resolves via lyrics.ovh', async () => {
+    const breaker = new CircuitBreaker({ name: 'netease', threshold: 1 });
+    breaker.recordFailure('SERVER');
+    expect(breaker.degraded).toBe(true);
+    const fetchImpl = vi.fn<FetchLike>(async (url) => {
+      if (url.includes('api.lyrics.ovh')) return response({ lyrics: LONG_PLAIN });
+      return response({}, 404);
+    });
+    const { deps } = makeDeps(fetchImpl, { neteaseEnabled: true, neteaseBreaker: breaker });
+
+    const out = await getLyricsForTrack(makeHints(), deps);
+    expect(out.ok).toBe(true);
+    if (out.ok) expect(out.payload.track.provider).toBe('lyrics.ovh');
+    expect(fetchImpl.mock.calls.some(([url]) => url.includes('music.163.com'))).toBe(false);
+  });
+
+  it('reports a NetEase API error when every source fails and records it on the breaker', async () => {
+    const breaker = new CircuitBreaker({ name: 'netease', threshold: 5 });
+    const fetchImpl = vi.fn<FetchLike>(async (url) => {
+      if (url.includes('music.163.com')) return response({}, 503);
+      return response({}, 404);
+    });
+    const { deps } = makeDeps(fetchImpl, { neteaseEnabled: true, neteaseBreaker: breaker });
+
+    expect(await getLyricsForTrack(makeHints(), deps)).toEqual({
+      ok: false,
+      kind: 'api',
+      code: 'SERVER',
+    });
+    expect(breaker.failureScore).toBeGreaterThan(0);
+    expect(deps.negative.has(KEY)).toBe(false);
   });
 });

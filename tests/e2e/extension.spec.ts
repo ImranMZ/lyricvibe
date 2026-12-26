@@ -206,6 +206,14 @@ test('options changes propagate live to the overlay and persist across an option
   await expect.poll(async () => (await readSettings(ext)).seeThrough).toBe(true);
   await expect.poll(async () => (await readRootState(fixture)).seeThrough).toBe('true');
 
+  // --- Lyrics sources: NetEase fallback toggle ------------------------------------------
+  await expect(ext.locator('#sources')).toContainText('Lyrics sources');
+  const neteaseSwitch = ext.locator('#opt-netease');
+  await expect(neteaseSwitch).toHaveAttribute('aria-checked', 'true');
+  await neteaseSwitch.click();
+  await expect(neteaseSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect.poll(async () => (await readSettings(ext)).neteaseEnabled).toBe(false);
+
   // --- Theme gallery: Flow swaps the renderer live --------------------------------------
   const flowCard = ext.locator('button.theme-card[data-theme="flow"]');
   await expect(flowCard).toHaveAttribute('aria-pressed', 'false');
@@ -241,6 +249,7 @@ test('options changes propagate live to the overlay and persist across an option
   await expect(ext.locator('.opt-range-value')).toHaveText('120%');
   await expect(ext.locator('.opt-range')).toHaveValue('1.2');
   await expect(ext.locator('#opt-see-through')).toHaveAttribute('aria-checked', 'true');
+  await expect(ext.locator('#opt-netease')).toHaveAttribute('aria-checked', 'false');
   await expect(ext.locator('#opt-preview')).toHaveAttribute('aria-checked', 'false');
   await expect(ext.locator('#opt-progress')).toHaveAttribute('aria-checked', 'false');
   await expect(ext.locator('select[aria-labelledby="opt-reduced-label"]')).toHaveValue('off');
@@ -259,5 +268,38 @@ test('options changes propagate live to the overlay and persist across an option
     reducedMotion: 'off',
     showProgressBar: false,
     showPreview: false,
+    neteaseEnabled: false,
   });
+});
+
+test('MediaSession metadata set before activation reaches the overlay through the bridge heartbeat', async ({
+  ext,
+  fixture,
+  tabId,
+}) => {
+  await fixture.bringToFront();
+  // The engine only exists after the bridge is injected (bridge first, overlay second), so this
+  // metadata is published before the overlay subscribes. The bridge must repeat its snapshot.
+  await fixture.evaluate(() => {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: 'Heartbeat Song',
+      artist: 'Heartbeat Artist',
+      album: 'Heartbeat Album',
+    });
+  });
+  await activateOverlay(ext, tabId, fixture);
+
+  await expect
+    .poll(
+      async () => {
+        const sessions = await ext.evaluate(async () => {
+          const all = await chrome.storage.session.get('lvx.v2.sessions');
+          return all['lvx.v2.sessions'] as Record<string, { hints?: Record<string, unknown> }> | undefined;
+        });
+        const hints = sessions?.[String(tabId)]?.hints;
+        return hints ? { source: hints.source, title: hints.title, artist: hints.artist } : null;
+      },
+      { timeout: 8_000 },
+    )
+    .toEqual({ source: 'mediasession', title: 'Heartbeat Song', artist: 'Heartbeat Artist' });
 });

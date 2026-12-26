@@ -18,6 +18,8 @@ export interface Settings {
   hudAutoHideMs: number;
   showProgressBar: boolean;
   showPreview: boolean;
+  /** Query NetEase Cloud Music as an extra fallback between LRCLIB and lyrics.ovh. */
+  neteaseEnabled: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -29,6 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hudAutoHideMs: 3400,
   showProgressBar: true,
   showPreview: true,
+  neteaseEnabled: true,
 };
 
 export interface StorageAreaLike {
@@ -64,6 +67,7 @@ export function sanitizeSettings(input: unknown): Settings {
     hudAutoHideMs: hud,
     showProgressBar: typeof src.showProgressBar === 'boolean' ? src.showProgressBar : d.showProgressBar,
     showPreview: typeof src.showPreview === 'boolean' ? src.showPreview : d.showPreview,
+    neteaseEnabled: typeof src.neteaseEnabled === 'boolean' ? src.neteaseEnabled : d.neteaseEnabled,
   };
 }
 

@@ -19,11 +19,13 @@ import {
   listOffsets,
   migrateV1,
   saveSettings,
+  sanitizeSettings,
   setOffset,
+  SETTINGS_KEY,
 } from '../core/storage';
 import { buildTrackFields } from '../core/track/normalize';
 import type { TrackHints } from '../core/track/hints';
-import type { LyricsPayload } from '../core/lyrics/model';
+import { providerLabel, type LyricsPayload } from '../core/lyrics/model';
 import { LyricsCache } from '../core/cache/lyricsCache';
 import { NegativeCache } from '../core/cache/negativeCache';
 import { CircuitBreaker } from './health';
@@ -39,6 +41,7 @@ const negative = new NegativeCache({ area: defaultSessionArea() });
 const breakers = {
   lrclib: new CircuitBreaker({ name: 'lrclib', threshold: 5, cooldownMs: 30_000 }),
   ovh: new CircuitBreaker({ name: 'lyrics.ovh', threshold: 5, cooldownMs: 30_000 }),
+  netease: new CircuitBreaker({ name: 'netease', threshold: 5, cooldownMs: 30_000 }),
 };
 const store = new SessionStore(defaultSessionArea());
 
@@ -59,10 +62,6 @@ const ready: Promise<void> = (async () => {
 function isInjectableUrl(url: string | undefined): boolean {
   if (!url) return false;
   return /^https?:\/\//i.test(url) || /^file:\/\//i.test(url);
-}
-
-function providerLabel(provider: string): string {
-  return provider === 'lyrics.ovh' ? 'lyrics.ovh' : 'LRCLIB';
 }
 
 async function setStatus(tabId: number, session: Session, text: string, kind: SessionStatusKind): Promise<void> {
@@ -154,11 +153,18 @@ async function handleTrack(tabId: number, hints: TrackHints, _opts: { force?: bo
 
   await setStatus(tabId, session, 'Detecting song…', 'info');
 
+  let neteaseEnabled = true;
+  try {
+    neteaseEnabled = (await getSettings()).neteaseEnabled;
+  } catch {
+    // fall back to the default (enabled)
+  }
   const outcome = await getLyricsForTrack(hints, {
     cache,
     negative,
     breakers,
     detectTimeoutMs: 28_000,
+    neteaseEnabled,
   });
 
   if (session.requestId !== requestId || !session.active) return;
@@ -399,6 +405,14 @@ export function registerBackground(): void {
       const s = store.get(tabId);
       if (s) store.deactivate(tabId);
     }
+  });
+
+  // Enabling NetEase should give songs that previously missed another chance right away.
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !changes[SETTINGS_KEY]) return;
+    const before = sanitizeSettings(changes[SETTINGS_KEY].oldValue);
+    const after = sanitizeSettings(changes[SETTINGS_KEY].newValue);
+    if (!before.neteaseEnabled && after.neteaseEnabled) void negative.clear();
   });
 
   chrome.runtime.onInstalled.addListener(() => {

@@ -1,8 +1,9 @@
 import type { ApiErrorCode, FetchLike } from './apiFetch';
 import type { CircuitBreaker } from '../health';
+import type { LyricsProvider } from '../../core/lyrics/model';
 
 export interface ProviderResult {
-  provider: 'LRCLIB' | 'lyrics.ovh';
+  provider: LyricsProvider;
   rawSynced: string;
   rawPlain: string;
   trackName: string;

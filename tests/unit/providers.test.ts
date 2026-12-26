@@ -8,7 +8,12 @@ import {
   scoreCandidate,
 } from '../../src/background/providers/scoring';
 import { fetchFromLrclib } from '../../src/background/providers/lrclib';
-import { cleanOvhLyrics, fetchFromLyricsOvh } from '../../src/background/providers/lyricsOvh';
+import { fetchFromLyricsOvh, cleanOvhLyrics } from '../../src/background/providers/lyricsOvh';
+import {
+  cleanNeteaseLyrics,
+  fetchFromNetease,
+  parseNeteaseSearch,
+} from '../../src/background/providers/netease';
 import type { FetchLike } from '../../src/background/providers/apiFetch';
 
 function jsonResponse(data: unknown, status = 200): Awaited<ReturnType<FetchLike>> {
@@ -652,5 +657,210 @@ describe('fetchFromLyricsOvh', () => {
     expect(res).toEqual({ ok: false, kind: 'api', code: 'ABORTED' });
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(breaker.failureScore).toBe(0);
+  });
+});
+
+describe('NetEase helpers', () => {
+  it('parses valid cloudsearch results (ar/al/dt) and legacy get results, ignoring malformed entries', () => {
+    const out = parseNeteaseSearch({
+      code: 200,
+      result: {
+        songs: [
+          null,
+          { id: 0, name: 'No id' },
+          { id: 1, name: '' },
+          {
+            id: 2,
+            name: 'Song A',
+            ar: [{ name: 'Artist A' }, null, { name: 'Artist B' }],
+            al: { name: 'Album' },
+            dt: 200_000,
+          },
+          { id: 3, name: 'Song B', ar: 'nope', dt: -1 },
+          {
+            id: 4,
+            name: 'Song C',
+            artists: [{ name: 'Artist C' }],
+            album: { name: 'Old Album' },
+            duration: 123_000,
+          },
+        ],
+      },
+    });
+    expect(out).toEqual({
+      ok: true,
+      songs: [
+        { id: 2, name: 'Song A', artist: 'Artist A, Artist B', album: 'Album', durationMs: 200_000 },
+        { id: 3, name: 'Song B', artist: '', album: '', durationMs: 0 },
+        { id: 4, name: 'Song C', artist: 'Artist C', album: 'Old Album', durationMs: 123_000 },
+      ],
+    });
+    expect(parseNeteaseSearch({ code: 406, result: {} })).toEqual({ ok: false, songs: [], code: 406 });
+    expect(parseNeteaseSearch(null)).toEqual({ ok: false, songs: [] });
+  });
+
+  it('strips credit lines and keeps real synced LRC', () => {
+    const raw = [
+      '[00:00.000] 作词 : The Band',
+      '[00:00.500] Composer: Someone',
+      '[00:01.00]Hello world',
+      '[00:04.50]Second line',
+    ].join('\r\n');
+    expect(cleanNeteaseLyrics(raw)).toEqual({
+      synced: '[00:01.00]Hello world\n[00:04.50]Second line',
+      plain: '',
+    });
+  });
+
+  it('rejects instrumental placeholders, empty input and synthetic timing', () => {
+    expect(cleanNeteaseLyrics('')).toEqual({ synced: '', plain: '' });
+    expect(cleanNeteaseLyrics(null)).toEqual({ synced: '', plain: '' });
+    expect(cleanNeteaseLyrics('[00:00.00]纯音乐，请欣赏')).toEqual({ synced: '', plain: '' });
+    const uniform = Array.from({ length: 8 }, (_, i) => `[00:${String(i * 2).padStart(2, '0')}.00]Line ${i}`).join('\n');
+    const out = cleanNeteaseLyrics(uniform);
+    expect(out.synced).toBe('');
+    expect(out.plain).toBe(Array.from({ length: 8 }, (_, i) => `Line ${i}`).join('\n'));
+  });
+});
+
+describe('fetchFromNetease', () => {
+  function searchBody(ids: number[], name = 'My Song', artist = 'The Band'): Record<string, unknown> {
+    return {
+      code: 200,
+      result: {
+        songs: ids.map((id) => ({
+          id,
+          name,
+          ar: [{ name: artist }],
+          al: { name: 'Album' },
+          dt: 200_000,
+        })),
+      },
+    };
+  }
+
+  it('searches, fetches the top candidate lyric and returns cleaned synced NetEase lyrics', async () => {
+    const calls: string[] = [];
+    const fetchImpl: FetchLike = async (url) => {
+      calls.push(url);
+      if (url.includes('/api/cloudsearch/pc')) return jsonResponse(searchBody([1874585362]));
+      if (url.includes('/api/song/lyric')) {
+        return jsonResponse({
+          code: 200,
+          lrc: {
+            lyric: '[00:00.000] 作词 : The Band\n[00:01.00]Hello world\n[00:04.50]Second line',
+          },
+        });
+      }
+      return jsonResponse({}, 404);
+    };
+    const breaker = new CircuitBreaker();
+    const res = await fetchFromNetease(makeTrack(), 'My Song (Official Video)', 'The Band', {
+      signal: new AbortController().signal,
+      fetchImpl,
+      breaker,
+    });
+    expect(res).toEqual({
+      ok: true,
+      result: {
+        provider: 'NetEase',
+        rawSynced: '[00:01.00]Hello world\n[00:04.50]Second line',
+        rawPlain: '',
+        trackName: 'My Song',
+        artistName: 'The Band',
+        albumName: 'Album',
+        matchScore: 110,
+      },
+    });
+    expect(calls.some((u) => u.includes('/api/cloudsearch/pc') && u.includes('type=1'))).toBe(true);
+    expect(calls.some((u) => u.includes('/api/song/lyric?id=1874585362'))).toBe(true);
+    expect(breaker.failureScore).toBe(0);
+  });
+
+  it('skips candidates with empty lyrics and tries the next ranked result', async () => {
+    const lyricIds: string[] = [];
+    const fetchImpl: FetchLike = async (url) => {
+      if (url.includes('/api/cloudsearch/pc')) return jsonResponse(searchBody([111, 222]));
+      if (url.includes('/api/song/lyric')) {
+        const id = new URL(url).searchParams.get('id') ?? '';
+        lyricIds.push(id);
+        if (id === '111') return jsonResponse({ code: 200, lrc: { lyric: '' } });
+        return jsonResponse({
+          code: 200,
+          lrc: { lyric: '[00:01.00]Hello world\n[00:04.50]Second line' },
+        });
+      }
+      return jsonResponse({}, 404);
+    };
+    const res = await fetchFromNetease(makeTrack(), 'My Song (Official Video)', 'The Band', {
+      signal: new AbortController().signal,
+      fetchImpl,
+    });
+    expect(res.ok).toBe(true);
+    expect(lyricIds[0]).toBe('111');
+    expect(lyricIds.includes('222')).toBe(true);
+  });
+
+  it('returns not-found when search yields nothing or no lyric is usable', async () => {
+    const emptySearch: FetchLike = async (url) =>
+      url.includes('/api/cloudsearch/pc') ? jsonResponse({ code: 200, result: { songs: [] } }) : jsonResponse({}, 404);
+    const breaker = new CircuitBreaker();
+    expect(
+      await fetchFromNetease(makeTrack(), 'My Song', 'The Band', {
+        signal: new AbortController().signal,
+        fetchImpl: emptySearch,
+        breaker,
+      }),
+    ).toEqual({ ok: false, kind: 'not-found' });
+    expect(breaker.failureScore).toBe(0);
+
+    const noLyric: FetchLike = async (url) => {
+      if (url.includes('/api/cloudsearch/pc')) return jsonResponse(searchBody([111]));
+      if (url.includes('/api/song/lyric')) return jsonResponse({ code: 200, lrc: { lyric: '' } });
+      return jsonResponse({}, 404);
+    };
+    expect(
+      await fetchFromNetease(makeTrack(), 'My Song', 'The Band', {
+        signal: new AbortController().signal,
+        fetchImpl: noLyric,
+      }),
+    ).toEqual({ ok: false, kind: 'not-found' });
+  });
+
+  it('reports API errors and records them on the circuit breaker', async () => {
+    const breaker = new CircuitBreaker();
+    const failingSearch: FetchLike = async () => jsonResponse({}, 503);
+    const res = await fetchFromNetease(makeTrack(), 'My Song', 'The Band', {
+      signal: new AbortController().signal,
+      fetchImpl: failingSearch,
+      breaker,
+    });
+    expect(res).toEqual({ ok: false, kind: 'api', code: 'SERVER' });
+    expect(breaker.failureScore).toBeGreaterThan(0);
+
+    const badCode: FetchLike = async (url) =>
+      url.includes('/api/cloudsearch/pc')
+        ? jsonResponse({ code: 406, result: {} })
+        : jsonResponse({}, 404);
+    const breaker2 = new CircuitBreaker();
+    const res2 = await fetchFromNetease(makeTrack(), 'My Song', 'The Band', {
+      signal: new AbortController().signal,
+      fetchImpl: badCode,
+      breaker: breaker2,
+    });
+    expect(res2).toEqual({ ok: false, kind: 'api', code: 'SERVER' });
+    expect(breaker2.failureScore).toBeGreaterThan(0);
+  });
+
+  it('returns ABORTED without fetching when the signal is already aborted', async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const fetchImpl = vi.fn<FetchLike>(async () => jsonResponse({}));
+    const res = await fetchFromNetease(makeTrack(), 'My Song', 'The Band', {
+      signal: ac.signal,
+      fetchImpl,
+    });
+    expect(res).toEqual({ ok: false, kind: 'api', code: 'ABORTED' });
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

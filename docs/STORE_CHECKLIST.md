@@ -27,7 +27,7 @@ npm run zip
 | `name` / `version` | `LyricVibe` / `2.0.0` |
 | `minimum_chrome_version` | `116` |
 | `permissions` | `activeTab`, `scripting`, `storage` |
-| `host_permissions` | `https://lrclib.net/*`, `https://api.lyrics.ovh/*`, `https://music.youtube.com/*`, `https://www.youtube.com/*`, `https://open.spotify.com/*`, `https://soundcloud.com/*` |
+| `host_permissions` | `https://lrclib.net/*`, `https://api.lyrics.ovh/*`, `https://music.163.com/*`, `https://music.youtube.com/*`, `https://www.youtube.com/*`, `https://open.spotify.com/*`, `https://soundcloud.com/*` |
 | `commands` | `toggle-overlay` → `Ctrl+Shift+L` (macOS `Command+Shift+L`) |
 | `action.default_popup` | `popup.html` |
 | `options_ui` | `options.html` (opens in a tab) |
@@ -74,16 +74,17 @@ Quick controls
 Settings page
 • Theme gallery with a live preview
 • Font scale, see-through backdrop, reduced motion, progress bar and next-line preview — changes apply instantly to open overlays
+• Lyrics sources: turn the optional NetEase Cloud Music fallback on or off
 • Manage every saved per-song offset and the cached lyrics list
 • Full shortcut reference and a plain-language privacy summary
 
 Private by design
 • No account, no analytics, no ads, no tracking and no developer server
-• Lyrics come from LRCLIB with lyrics.ovh as a plain-text fallback — the only two network destinations
+• Lyrics come from LRCLIB, with an optional NetEase Cloud Music fallback (on by default, toggle in Settings → Lyrics sources) and lyrics.ovh as a plain-text fallback — the only three network destinations
 • All fonts are bundled; nothing is fetched from Google Fonts or any CDN
 • Minimal permissions: activeTab, scripting and storage. The overlay is injected only into the tab where you turn it on.
 
-LyricVibe is an independent project and is not affiliated with YouTube Music, YouTube, Spotify or SoundCloud. Lyrics remain the property of their respective owners.
+LyricVibe is an independent project and is not affiliated with YouTube Music, YouTube, Spotify, SoundCloud, LRCLIB, NetEase Cloud Music or lyrics.ovh. Lyrics remain the property of their respective owners.
 ```
 
 ### Category, language and links
@@ -122,7 +123,7 @@ If real-site screenshots are used, make sure no personal account details, recomm
 
 ### Single purpose (required)
 
-> LyricVibe displays a synced lyrics overlay on top of music and video pages you choose, using the track information detected on the current tab and lyrics fetched from LRCLIB or lyrics.ovh.
+> LyricVibe displays a synced lyrics overlay on top of music and video pages you choose, using the track information detected on the current tab and lyrics fetched from LRCLIB, optionally NetEase Cloud Music, and lyrics.ovh.
 
 ### Permission justifications
 
@@ -133,6 +134,7 @@ If real-site screenshots are used, make sure no personal account details, recomm
 | `storage` | Used to store user settings, per-song sync offsets, the cached lyrics list and per-tab session state locally in the browser. |
 | Host permission `https://lrclib.net/*` | Required to fetch synced lyrics for the detected track from LRCLIB, the primary lyrics provider. |
 | Host permission `https://api.lyrics.ovh/*` | Required to fetch plain-text lyrics from lyrics.ovh as a fallback when LRCLIB has no result. |
+| Host permission `https://music.163.com/*` | Required to fetch synced or plain lyrics from NetEase Cloud Music as an optional fallback between LRCLIB and lyrics.ovh; only contacted when the NetEase Cloud Music fallback setting is on (default). |
 | Host permission `https://music.youtube.com/*` | Lets the extension inject and run the overlay on YouTube Music when the user turns it on. |
 | Host permission `https://www.youtube.com/*` | Lets the extension inject and run the overlay on YouTube when the user turns it on. |
 | Host permission `https://open.spotify.com/*` | Lets the extension inject and run the overlay on Spotify Web when the user turns it on. |
@@ -140,19 +142,19 @@ If real-site screenshots are used, make sure no personal account details, recomm
 
 ### Remote code
 
-> **Are you using remote code?** No. All logic is inside the extension package. No scripts, eval, WASM or styles are loaded from remote sources; the only network requests are JSON lyrics lookups against `lrclib.net` and `api.lyrics.ovh`.
+> **Are you using remote code?** No. All logic is inside the extension package. No scripts, eval, WASM or styles are loaded from remote sources; the only network requests are JSON lyrics lookups against `lrclib.net`, `music.163.com` (only while the NetEase fallback is enabled) and `api.lyrics.ovh`.
 
 ### Data usage / privacy practices answers
 
-- **What user data do you collect?** None of the listed categories (no personally identifiable information, health, financial, authentication, personal communications, location, web history, user activity, website content). Track title/artist/album/duration is sent to the two lyrics APIs in the moment to fetch lyrics and is not collected or retained by the developer.
-- **Limited Use compliance:** Yes — data is used only for the extension's single purpose (finding and timing lyrics), is never sold or transferred to third parties (other than the two lyrics services acting on the user's behalf), and is never used for advertising, creditworthiness or lending.
+- **What user data do you collect?** None of the listed categories (no personally identifiable information, health, financial, authentication, personal communications, location, web history, user activity, website content). Track title/artist/album/duration is sent to the lyrics APIs (LRCLIB, optionally NetEase Cloud Music, and lyrics.ovh) in the moment to fetch lyrics and is not collected or retained by the developer.
+- **Limited Use compliance:** Yes — data is used only for the extension's single purpose (finding and timing lyrics), is never sold or transferred to third parties (other than the lyrics services acting on the user's behalf), and is never used for advertising, creditworthiness or lending.
 - **Are you using analytics or tracking?** No.
 - **Certification:** confirm both checkboxes ("I do not sell or transfer user data to third parties…", "I do not use or transfer user data for purposes unrelated to my item's single purpose", "I do not use or transfer user data to determine creditworthiness").
 
 ### Privacy policy tab
 
 - Enter the public URL of `docs/PRIVACY.md`.
-- Confirm the policy mentions: what is stored locally, the two lyrics services contacted, no analytics, retention/deletion, and contact via the GitHub repository.
+- Confirm the policy mentions: what is stored locally, the three lyrics services contacted (including the optional, toggleable NetEase fallback), no analytics, retention/deletion, and contact via the GitHub repository.
 
 ---
 
@@ -201,9 +203,9 @@ The unit and E2E suites (`npm test`, `npm run test:e2e`) cover timing, pause/see
 - [ ] No-lyrics song, instrumental and track end: honest messaging, no stuck loading state
 - [ ] `Esc` closes the shortcuts panel first, second `Esc` hides the overlay; toolbar toggle relights it
 - [ ] Shortcuts are ignored while typing in a search box, textarea or contenteditable field
-- [ ] Options changes (theme, font scale, progress, preview, reduced motion, see-through) apply live in an open overlay
-- [ ] Permissions prompt / `chrome://extensions` review: only `activeTab`, `scripting`, `storage` and the six host permissions requested
-- [ ] Privacy check: DevTools Network shows only `lrclib.net` / `api.lyrics.ovh` requests (plus local extension resources)
+- [ ] Options changes (theme, font scale, progress, preview, reduced motion, see-through, NetEase fallback toggle) apply live in an open overlay
+- [ ] Permissions prompt / `chrome://extensions` review: only `activeTab`, `scripting`, `storage` and the seven host permissions requested
+- [ ] Privacy check: DevTools Network shows only `lrclib.net` / `music.163.com` (only when NetEase fallback is on) / `api.lyrics.ovh` requests (plus local extension resources)
 
 ---
 

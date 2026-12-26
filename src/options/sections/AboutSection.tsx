@@ -1,5 +1,6 @@
 const LRCLIB_URL = 'https://lrclib.net';
 const LYRICS_OVH_URL = 'https://lyrics.ovh';
+const NETEASE_URL = 'https://music.163.com';
 const REPO_URL = 'https://github.com/ImranMZ/lyricvibe';
 
 function version(): string {
@@ -39,10 +40,14 @@ export function AboutSection() {
                 LRCLIB
               </a>{' '}
               and, if needed,{' '}
+              <a href={NETEASE_URL} target="_blank" rel="noreferrer noopener">
+                NetEase Cloud Music
+              </a>{' '}
+              (when enabled in Lyrics sources) and{' '}
               <a href={LYRICS_OVH_URL} target="_blank" rel="noreferrer noopener">
                 lyrics.ovh
               </a>{' '}
-              over HTTPS to find lyrics. Only those two lyric services are contacted — no other
+              over HTTPS to find lyrics. Only those three lyric services are contacted — no other
               network requests are made.
             </p>
           </div>
@@ -74,6 +79,9 @@ export function AboutSection() {
           </a>
           <a class="opt-btn" href={LYRICS_OVH_URL} target="_blank" rel="noreferrer noopener">
             lyrics.ovh ↗
+          </a>
+          <a class="opt-btn" href={NETEASE_URL} target="_blank" rel="noreferrer noopener">
+            NetEase Cloud Music ↗
           </a>
           <a class="opt-btn" href={REPO_URL} target="_blank" rel="noreferrer noopener">
             Source &amp; privacy policy ↗

@@ -1,15 +1,15 @@
 # LyricVibe Privacy Policy
 
-**Last updated: 26 December 2026**
+**Last updated: 27 December 2026**
 
 LyricVibe is a browser extension that displays synced lyrics over music and video pages. This policy describes what the extension does with information when you install and use it. It is written in plain language to match the **Settings → About & privacy** summary inside the extension.
 
 ## The short version
 
 - LyricVibe has **no accounts, no telemetry, no analytics, no ads and no tracking**.
-- It has **no backend server of its own**. Nothing is sent anywhere except the two lyrics lookup services described below.
+- It has **no backend server of its own**. Nothing is sent anywhere except the lyrics lookup services described below.
 - Settings, per-song offsets and cached lyrics are stored **only on your device** in the browser's extension storage.
-- The only network requests the extension makes are HTTPS lookups of lyrics from **LRCLIB** and **lyrics.ovh**, carrying the track's title, artist, album and duration.
+- The only network requests the extension makes are HTTPS lookups of lyrics from **LRCLIB**, optionally **NetEase Cloud Music** (enabled by default, can be turned off in **Settings → Lyrics sources**), and **lyrics.ovh**, carrying the track's title, artist, album and duration.
 
 ## Information the extension handles
 
@@ -17,10 +17,11 @@ LyricVibe is a browser extension that displays synced lyrics over music and vide
 
 When you turn the overlay on and a song is detected, LyricVibe sends the track's **title, artist name, album name and duration** to:
 
-- **LRCLIB** — `https://lrclib.net/api/*`
-- **lyrics.ovh** — `https://api.lyrics.ovh/v1/{artist}/{title}` (only used as a fallback when LRCLIB has no lyrics)
+- **LRCLIB** — `https://lrclib.net/api/*` (always tried first)
+- **NetEase Cloud Music** — `https://music.163.com/api/cloudsearch/pc` and `https://music.163.com/api/song/lyric` (only queried when **Settings → Lyrics sources → NetEase Cloud Music fallback** is on, which is the default; tried after LRCLIB when LRCLIB has no lyrics)
+- **lyrics.ovh** — `https://api.lyrics.ovh/v1/{artist}/{title}` (only used as a fallback when LRCLIB and NetEase have no lyrics)
 
-These requests are made over HTTPS to search for lyrics matching the current song. They are the only outbound network requests the extension performs (besides opening documentation/source links that you click yourself). LRCLIB and lyrics.ovh receive the request along with standard connection data such as your IP address; their handling of that data is governed by their own practices, not by this extension.
+These requests are made over HTTPS to search for lyrics matching the current song. They are the only outbound network requests the extension performs (besides opening documentation/source links that you click yourself). Each service receives the request along with standard connection data such as your IP address; their handling of that data is governed by their own practices, not by this extension. If you turn off the NetEase fallback, the extension makes no requests to `music.163.com`.
 
 Lyrics results are **not** sent to any other party.
 
@@ -39,7 +40,7 @@ LyricVibe uses `chrome.storage.local` and `chrome.storage.session` (namespaced w
 
 | Storage key | Area | What it holds |
 | --- | --- | --- |
-| `lvx.v2.settings` | local | Theme, lyric font size, see-through mode, reduced-motion preference, HUD auto-hide time, progress bar and next-line preview toggles |
+| `lvx.v2.settings` | local | Theme, lyric font size, see-through mode, reduced-motion preference, HUD auto-hide time, progress bar and next-line preview toggles, and the NetEase Cloud Music fallback toggle |
 | `lvx.v2.offset.<trackKey>` | local | Per-song sync offset in milliseconds that you set with `[` / `]` or the popup |
 | `lvx.v2.cache.<trackKey>` | local | Cached lyrics text and basic track metadata so songs start instantly and work offline (LRU, up to 500 entries) |
 | `lvx.v2.migrated` | local | Marker showing legacy v1 settings were copied once |
@@ -50,7 +51,7 @@ Lyrics cached in `storage.local` include lyrics text returned by the lyrics serv
 
 ### 4. Test hook
 
-The build includes a fixture hook for the automated end-to-end test suite: when a tab's URL contains `?lvxTest=1`, the background worker reads `lvx.v2.testLyrics` from local storage instead of contacting LRCLIB or lyrics.ovh. This key is only written by the test harness on a temporary test profile. Normal browsing never uses it.
+The build includes a fixture hook for the automated end-to-end test suite: when a tab's URL contains `?lvxTest=1`, the background worker reads `lvx.v2.testLyrics` from local storage instead of contacting the lyrics services. This key is only written by the test harness on a temporary test profile. Normal browsing never uses it.
 
 ## What the extension never does
 
@@ -68,7 +69,7 @@ The build includes a fixture hook for the automated end-to-end test suite: when 
 | `activeTab` | Lets the extension act on the tab you are viewing when you click the popup or use the toggle command/shortcut |
 | `scripting` | Injects the overlay and MediaSession bridge into the tab where you turn lyrics on |
 | `storage` | Saves settings, per-song offsets, lyrics cache and per-tab session state |
-| `https://lrclib.net/*`, `https://api.lyrics.ovh/*` | Fetch lyrics |
+| `https://lrclib.net/*`, `https://api.lyrics.ovh/*`, `https://music.163.com/*` | Fetch lyrics from LRCLIB, the optional NetEase Cloud Music fallback and lyrics.ovh |
 | `https://music.youtube.com/*`, `https://www.youtube.com/*`, `https://open.spotify.com/*`, `https://soundcloud.com/*` | Allow the overlay to be injected into these supported music/video sites when you activate it |
 
 ## Data retention and deletion
@@ -78,16 +79,17 @@ All data is kept locally until you remove it:
 - **Settings and offsets** — clear them in the options page (e.g., **Clear all offsets**) or remove the extension.
 - **Cached lyrics** — use **Clear all cached lyrics** in Settings or delete individual entries.
 - **Session data** — cleared automatically when the browser session ends.
-- **Everything** — uninstalling LyricVibe or clearing the extension's data in your browser removes all locally stored items. Cached lyrics are re-fetched from LRCLIB/lyrics.ovh the next time a song needs them.
+- **Everything** — uninstalling LyricVibe or clearing the extension's data in your browser removes all locally stored items. Cached lyrics are re-fetched from the lyrics services the next time a song needs them.
 
 Because the developer never receives your data, there is no developer-side copy to request or delete.
 
 ## Third-party services
 
 - [LRCLIB](https://lrclib.net) — community lyrics database.
+- [NetEase Cloud Music](https://music.163.com) — optional synced/plain lyrics fallback (can be disabled in Settings → Lyrics sources).
 - [lyrics.ovh](https://lyrics.ovh) — fallback plain-lyrics API.
 
-Your requests to those services are subject to their own privacy practices. LyricVibe is not affiliated with or endorsed by LRCLIB, lyrics.ovh, YouTube Music, YouTube, Spotify or SoundCloud. All lyrics remain the property of their respective owners.
+Your requests to those services are subject to their own privacy practices. LyricVibe is not affiliated with or endorsed by LRCLIB, NetEase Cloud Music, lyrics.ovh, YouTube Music, YouTube, Spotify or SoundCloud. All lyrics remain the property of their respective owners.
 
 ## Children's privacy
 

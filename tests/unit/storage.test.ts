@@ -36,6 +36,7 @@ describe('sanitizeSettings', () => {
         hudAutoHideMs: 1200,
         showProgressBar: false,
         showPreview: false,
+        neteaseEnabled: false,
       }),
     ).toEqual({
       version: 2,
@@ -46,7 +47,16 @@ describe('sanitizeSettings', () => {
       hudAutoHideMs: 1200,
       showProgressBar: false,
       showPreview: false,
+      neteaseEnabled: false,
     });
+  });
+
+  it('defaults the NetEase toggle to on and ignores non-boolean values', () => {
+    expect(DEFAULT_SETTINGS.neteaseEnabled).toBe(true);
+    expect(sanitizeSettings({}).neteaseEnabled).toBe(true);
+    expect(sanitizeSettings({ neteaseEnabled: 'no' }).neteaseEnabled).toBe(true);
+    expect(sanitizeSettings({ neteaseEnabled: false }).neteaseEnabled).toBe(false);
+    expect(sanitizeSettings({ neteaseEnabled: 0 }).neteaseEnabled).toBe(true);
   });
 
   it('rejects unknown themes and invalid enum values', () => {

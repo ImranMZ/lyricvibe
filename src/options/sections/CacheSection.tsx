@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import type { CacheSummary } from '../../core/messaging';
+import { providerLabel } from '../../core/lyrics/model';
 import { rpc } from '../rpc';
 
 function formatBytes(bytes: number): string {
@@ -139,7 +140,7 @@ export function CacheSection() {
                     </td>
                     <td>
                       <span class="opt-chip" data-kind="accent">
-                        {item.provider === 'lyrics.ovh' ? 'lyrics.ovh' : 'LRCLIB'}
+                        {providerLabel(item.provider)}
                       </span>
                     </td>
                     <td>

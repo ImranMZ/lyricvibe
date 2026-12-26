@@ -1,12 +1,19 @@
+import type { LyricsProvider } from '../lyrics/model';
 import type { CacheSummary } from '../messaging';
 import { CACHE_PREFIX, type StorageAreaLike } from '../storage';
+
+const PROVIDERS: readonly LyricsProvider[] = ['LRCLIB', 'lyrics.ovh', 'NetEase'];
+
+export function parseProvider(v: unknown): LyricsProvider {
+  return typeof v === 'string' && (PROVIDERS as readonly string[]).includes(v) ? (v as LyricsProvider) : 'LRCLIB';
+}
 
 export interface CacheEntry {
   trackKey: string;
   title: string;
   artist: string;
   album: string;
-  provider: 'LRCLIB' | 'lyrics.ovh';
+  provider: LyricsProvider;
   synced: boolean;
   rawSynced: string;
   rawPlain: string;
@@ -19,7 +26,7 @@ export interface CacheEntryInput {
   title: string;
   artist: string;
   album: string;
-  provider: 'LRCLIB' | 'lyrics.ovh';
+  provider: LyricsProvider;
   synced: boolean;
   rawSynced: string;
   rawPlain: string;
@@ -50,7 +57,7 @@ function parseEntry(v: unknown, trackKey: string): CacheEntry | null {
   const r = v as Record<string, unknown>;
   if (typeof r.rawSynced !== 'string' && typeof r.rawPlain !== 'string') return null;
   if (typeof r.trackKey !== 'string' || !r.trackKey) return null;
-  const provider = r.provider === 'lyrics.ovh' ? 'lyrics.ovh' : 'LRCLIB';
+  const provider = parseProvider(r.provider);
   const num = (x: unknown, d: number) => (typeof x === 'number' && Number.isFinite(x) ? x : d);
   return {
     trackKey: r.trackKey || trackKey,

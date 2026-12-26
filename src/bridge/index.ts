@@ -36,6 +36,9 @@ interface PositionStateLike {
 
   let seq = 0;
   let lastSignature = '';
+  let lastPostAt = 0;
+  /** While loaded, re-post at least this often so a late subscriber (overlay) still gets the snapshot. */
+  const HEARTBEAT_MS = 1000;
   let positionSampleAt = 0;
   let latestPosition: { positionMs: number; durationMs: number; playbackRate: number; wallMs: number } | null = null;
 
@@ -95,8 +98,11 @@ interface PositionStateLike {
         snap.durationMs,
         snap.playbackRate,
       ]);
-      if (!force && sig === lastSignature) return;
+      const now = Date.now();
+      const heartbeatDue = now - lastPostAt >= HEARTBEAT_MS;
+      if (!force && !heartbeatDue && sig === lastSignature) return;
       lastSignature = sig;
+      lastPostAt = now;
       seq += 1;
       const envelope: BridgeEnvelope = { __lvx: true, v: 1, kind: 'media-session', seq, ...snap };
       window.postMessage(envelope, '*');

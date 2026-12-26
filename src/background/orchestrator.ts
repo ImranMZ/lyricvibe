@@ -1,4 +1,4 @@
-import type { LyricsPayload, TrackInfo } from '../core/lyrics/model';
+import type { LyricsPayload, LyricsProvider, TrackInfo } from '../core/lyrics/model';
 import { parseLrc } from '../core/lyrics/lrc';
 import { buildTrackFields } from '../core/track/normalize';
 import type { TrackHints } from '../core/track/hints';
@@ -8,14 +8,17 @@ import type { CircuitBreaker } from './health';
 import type { ApiErrorCode, FetchLike } from './providers/apiFetch';
 import { fetchFromLrclib } from './providers/lrclib';
 import { fetchFromLyricsOvh } from './providers/lyricsOvh';
+import { fetchFromNetease } from './providers/netease';
 
 export interface OrchestratorDeps {
   cache: LyricsCache;
   negative: NegativeCache;
-  breakers: { lrclib: CircuitBreaker; ovh: CircuitBreaker };
+  breakers: { lrclib: CircuitBreaker; ovh: CircuitBreaker; netease: CircuitBreaker };
   fetchImpl?: FetchLike;
   now?: () => number;
   detectTimeoutMs?: number;
+  /** Whether the optional NetEase third provider may be queried (mirrors the settings toggle). */
+  neteaseEnabled?: boolean;
 }
 
 export type LyricsOutcome =
@@ -44,7 +47,7 @@ export function entryToPayload(entry: CacheEntry): LyricsPayload {
 }
 
 function payloadFromRaw(
-  provider: 'LRCLIB' | 'lyrics.ovh',
+  provider: LyricsProvider,
   rawSynced: string,
   rawPlain: string,
   track: TrackInfo,
@@ -72,7 +75,8 @@ function payloadFromRaw(
 
 /**
  * Resolve lyrics for a detected track:
- *   cache (memory -> session -> local) -> negative cache -> LRCLIB -> lyrics.ovh -> persist/negative-cache.
+ *   cache (memory -> session -> local) -> negative cache -> LRCLIB -> NetEase (when enabled) ->
+ *   lyrics.ovh (plain fallback) -> persist/negative-cache.
  * On API trouble returns `{ ok: false, kind: 'api' }` so the background can schedule auto-retry; on a
  * healthy miss returns `{ ok: false, kind: 'not-found' }` and records a negative-cache entry.
  * The whole flow is bounded by a detect deadline (default 28 s) that aborts in-flight fetches.
@@ -150,6 +154,33 @@ export async function getLyricsForTrack(
       lastError = lr.code;
     }
 
+    if (deps.neteaseEnabled !== false && deps.breakers.netease.allow()) {
+      const ne = await fetchFromNetease(track, rawTitle, rawArtist, {
+        signal,
+        breaker: deps.breakers.netease,
+        fetchImpl: deps.fetchImpl,
+      });
+      if (signal.aborted) return { ok: false, kind: 'api', code: timedOut ? 'TIMEOUT' : 'ABORTED' };
+      if (ne.ok) {
+        const payload = payloadFromRaw(ne.result.provider, ne.result.rawSynced, ne.result.rawPlain, track, now());
+        if (payload.track.synced || payload.rawPlain.trim().length > 0) {
+          await deps.cache.set({
+            trackKey,
+            title: payload.track.title,
+            artist: payload.track.artist,
+            album: payload.track.album,
+            provider: payload.track.provider,
+            synced: payload.track.synced,
+            rawSynced: ne.result.rawSynced,
+            rawPlain: ne.result.rawPlain,
+          });
+          return { ok: true, payload };
+        }
+      } else if (ne.kind === 'api') {
+        lastError = ne.code;
+      }
+    }
+
     if (deps.breakers.ovh.allow()) {
       const ovh = await fetchFromLyricsOvh(track, rawTitle, rawArtist, {
         signal,
@@ -159,7 +190,7 @@ export async function getLyricsForTrack(
       if (signal.aborted) return { ok: false, kind: 'api', code: timedOut ? 'TIMEOUT' : 'ABORTED' };
       if (ovh.ok) {
         const payload = payloadFromRaw(ovh.result.provider, ovh.result.rawSynced, ovh.result.rawPlain, track, now());
-        if (payload.rawPlain.trim().length > 0) {
+        if (payload.track.synced || payload.rawPlain.trim().length > 0) {
           await deps.cache.set({
             trackKey,
             title: payload.track.title,
