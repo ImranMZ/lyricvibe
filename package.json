@@ -1,0 +1,41 @@
+{
+  "name": "lyricvibe-v2",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Premium synced lyric overlay for YouTube Music, Spotify Web, SoundCloud, YouTube and HTML5 media.",
+  "type": "module",
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "dev": "node esbuild.mjs --watch",
+    "icons": "node scripts/gen-icons.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests scripts esbuild.mjs",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "npm run build && playwright test",
+    "zip": "node scripts/zip.mjs"
+  },
+  "dependencies": {
+    "preact": "^10.24.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.13.0",
+    "@fontsource/bebas-neue": "^5.0.0",
+    "@fontsource-variable/dm-sans": "^5.0.0",
+    "@fontsource-variable/orbitron": "^5.0.0",
+    "@fontsource-variable/playfair-display": "^5.0.0",
+    "@fontsource-variable/syne": "^5.0.0",
+    "@fontsource-variable/unbounded": "^5.0.0",
+    "@playwright/test": "^1.48.0",
+    "@types/chrome": "^0.0.280",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.24.0",
+    "eslint": "^9.13.0",
+    "globals": "^15.11.0",
+    "prettier": "^3.3.0",
+    "typescript": "^5.6.0",
+    "typescript-eslint": "^8.11.0",
+    "vitest": "^2.1.0"
+  }
+}

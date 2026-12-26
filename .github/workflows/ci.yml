@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, lint, unit tests, build, package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test
+
+      - name: Build extension
+        run: npm run build
+
+      - name: Validate production manifest
+        run: |
+          node -e "
+          const m = require('./dist/manifest.json');
+          const perms = m.permissions || [];
+          const hosts = m.host_permissions || [];
+          if (m.manifest_version !== 3) throw new Error('Manifest is not MV3');
+          if (m.minimum_chrome_version !== '116') throw new Error('minimum_chrome_version must be 116');
+          if (JSON.stringify(perms) !== JSON.stringify(['activeTab','scripting','storage'])) throw new Error('Unexpected permissions: ' + perms);
+          if (hosts.some((h) => h.includes('127.0.0.1'))) throw new Error('Test host permission leaked into production manifest');
+          if (!m.commands || !m.commands['toggle-overlay']) throw new Error('Missing toggle-overlay command');
+          console.log('Manifest OK:', m.name, m.version, perms.join(','), hosts.join(','));
+          "
+
+      - name: Package zip
+        run: npm run zip
+
+      - name: Upload zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyricvibe-v2-zip
+          path: artifacts/*.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  e2e:
+    name: Playwright E2E
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Build and run E2E suite
+        run: npm run test:e2e
+
+      - name: Upload E2E diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: |
+            test-results
+            playwright-report
+          if-no-files-found: ignore
+          retention-days: 7

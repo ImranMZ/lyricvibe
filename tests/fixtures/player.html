@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>E2E Artist - Test Song</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        font-family: 'Segoe UI', system-ui, sans-serif;
+        color: #e8ebff;
+        background:
+          radial-gradient(1000px 520px at 15% -10%, rgba(109, 94, 252, 0.35), transparent 60%),
+          radial-gradient(900px 520px at 100% 110%, rgba(16, 185, 129, 0.22), transparent 55%),
+          #070912;
+      }
+      main {
+        width: min(560px, calc(100vw - 40px));
+        padding: 36px;
+        border-radius: 26px;
+        background: rgba(18, 22, 42, 0.72);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+      }
+      .eyebrow {
+        margin: 0 0 8px;
+        font-size: 12px;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #9aa3d6;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 30px;
+        letter-spacing: -0.02em;
+      }
+      .sub {
+        margin: 0 0 28px;
+        color: #aeb6e2;
+        line-height: 1.5;
+      }
+      audio {
+        width: 100%;
+        margin-bottom: 18px;
+      }
+      .state {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        font-size: 12px;
+        color: #98a2d4;
+      }
+      .state span {
+        padding: 5px 10px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+      }
+      kbd {
+        padding: 1px 6px;
+        border-radius: 5px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.06);
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 11px;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="player">
+      <p class="eyebrow">LyricVibe E2E fixture</p>
+      <h1>Test Song</h1>
+      <p class="sub">
+        E2E Artist &middot; 60 second local test tone. This page exposes
+        <code>E2E Artist - Test Song</code> through its document title and an
+        <code>&lt;audio&gt;</code> element for the overlay clock.
+      </p>
+      <audio id="player" src="/tone-60s.wav" controls preload="auto"></audio>
+      <div class="state" aria-live="off">
+        <span id="state-time">0.00 s</span>
+        <span id="state-paused">paused</span>
+        <span>Press <kbd>T</kbd>, <kbd>[</kbd>, <kbd>]</kbd>, <kbd>B</kbd>, <kbd>+</kbd>, <kbd>-</kbd> while lyrics show</span>
+      </div>
+    </main>
+    <script>
+      (function () {
+        var audio = document.getElementById('player');
+        var timeEl = document.getElementById('state-time');
+        var pausedEl = document.getElementById('state-paused');
+        function sync() {
+          if (!audio) return;
+          if (timeEl) timeEl.textContent = audio.currentTime.toFixed(2) + ' s';
+          if (pausedEl) pausedEl.textContent = audio.paused ? 'paused' : 'playing';
+        }
+        if (audio) {
+          audio.addEventListener('timeupdate', sync);
+          audio.addEventListener('play', sync);
+          audio.addEventListener('pause', sync);
+          audio.addEventListener('seeked', sync);
+        }
+        sync();
+      })();
+    </script>
+  </body>
+</html>
