@@ -1,5 +1,6 @@
 /** Shared theme identifiers (kept free of DOM/UI code so core and background can use them). */
 export const THEME_IDS = [
+  'kinetic',
   'samay',
   'flow',
   'hype',
@@ -18,7 +19,7 @@ export const THEME_IDS = [
 
 export type ThemeId = (typeof THEME_IDS)[number];
 
-export const DEFAULT_THEME: ThemeId = 'samay';
+export const DEFAULT_THEME: ThemeId = 'kinetic';
 
 export function isThemeId(value: unknown): value is ThemeId {
   return typeof value === 'string' && (THEME_IDS as readonly string[]).includes(value);

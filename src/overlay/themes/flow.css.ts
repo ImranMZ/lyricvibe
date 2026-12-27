@@ -54,8 +54,7 @@ export const FLOW_CSS = `
 }
 .lvx-flow .lvx-wipe-bar {
   position: absolute;
-  left: 20%;
-  right: 20%;
+  inset-inline: 20%;
   bottom: -8px;
   top: auto;
   width: auto;
@@ -63,6 +62,24 @@ export const FLOW_CSS = `
   opacity: .8;
   transform-origin: left center;
   transform: scaleX(var(--lvx-wipe, 0));
+}
+.lvx-flow-slot[dir="rtl"] .lvx-wipe-bar {
+  transform-origin: right center;
+  background: linear-gradient(270deg, var(--lvx-accent2), var(--lvx-accent));
+}
+
+/* RTL lyrics inside the rail: tall Nastaliq line boxes, no tracking or uppercasing. */
+.lvx-flow-slot .lvx-layer[dir="rtl"],
+.lvx-flow-slot .lvx-layer[dir="rtl"] .lvx-word {
+  font-family: var(--lvx-font-rtl);
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
+  line-height: var(--lvx-line-height-rtl);
+  font-style: normal;
+}
+.lvx-flow-slot .lvx-layer[dir="rtl"] .lvx-word-row {
+  column-gap: 0.16em;
 }
 .lvx-flow-slot:not([data-pos="0"]) .lvx-wipe-bar { opacity: 0; }
 .lvx-flow-slot[data-pos="0"] .lvx-flow-line { opacity: 1; }

@@ -98,6 +98,10 @@ export const HUD_CSS = `
 .lvx-btn-close { font-size: 14px; padding: 6px 9px; color: rgba(255,255,255,.72); }
 .lvx-btn-close:hover { background: rgba(255,80,70,.28); color: #fff; }
 
+@media (max-width: 860px) {
+  .lvx-brand { display: none; }
+}
+
 @media (max-width: 640px) {
   .lvx-hud { top: 10px; }
   .lvx-hud-inner { padding: 5px 6px; gap: 4px; }

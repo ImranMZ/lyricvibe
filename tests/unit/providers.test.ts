@@ -7,12 +7,12 @@ import {
   pickBestCandidate,
   scoreCandidate,
 } from '../../src/background/providers/scoring';
-import { fetchFromLrclib } from '../../src/background/providers/lrclib';
-import { fetchFromLyricsOvh, cleanOvhLyrics } from '../../src/background/providers/lyricsOvh';
 import {
+  chooseNeteaseLyrics,
   cleanNeteaseLyrics,
   fetchFromNetease,
   parseNeteaseSearch,
+  splitTimestamps,
 } from '../../src/background/providers/netease';
 import type { FetchLike } from '../../src/background/providers/apiFetch';
 
@@ -39,20 +39,8 @@ function makeTrack(overrides: Partial<TrackInfo> = {}): TrackInfo {
 
 const SYNCED = '[00:01.00]Hello world\n[00:04.50]Second line';
 const PLAIN = 'Hello world\nSecond line';
-
-function lrclibRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    id: 1,
-    trackName: 'My Song',
-    artistName: 'The Band',
-    albumName: 'Album',
-    duration: 200,
-    instrumental: false,
-    syncedLyrics: SYNCED,
-    plainLyrics: PLAIN,
-    ...overrides,
-  };
-}
+const YRC =
+  '[1000,2000](1000,400,0)Hello (1500,500,0)world\n[4500,1500](4500,600,0)Second (5200,700,0)line';
 
 describe('buildQueries', () => {
   it('orders queries from most to least specific and dedupes case-insensitively', () => {
@@ -110,7 +98,7 @@ describe('scoreCandidate', () => {
     expect(scoreCandidate({ ...base, trackName: 'my song' }, makeTrack())).toBe(60);
     expect(scoreCandidate({ ...base, trackName: 'My Song (Live)' }, makeTrack())).toBe(45);
     expect(scoreCandidate({ ...base, trackName: 'Song' }, makeTrack())).toBe(45);
-    // "my song" vs "my song extra": artist mismatch -> 45 + 0
+    expect(scoreCandidate({ ...base, trackName: 'My Song Extra' }, makeTrack())).toBe(45);
     expect(scoreCandidate({ ...base, trackName: 'Other Song' }, makeTrack())).toBe(12);
     expect(scoreCandidate({ ...base, trackName: '' }, makeTrack())).toBe(0);
   });
@@ -133,7 +121,6 @@ describe('scoreCandidate', () => {
     const base = { trackName: 'Wrong', artistName: 'Different' };
     expect(scoreCandidate({ ...base, albumName: 'Album' }, makeTrack())).toBe(5);
     expect(scoreCandidate({ ...base, albumName: 'Deluxe Album Edition' }, makeTrack())).toBe(5);
-    // "other album" contains "album" -> compatible; an unrelated album name earns nothing.
     expect(scoreCandidate({ ...base, albumName: 'Other Album' }, makeTrack())).toBe(5);
     expect(scoreCandidate({ ...base, albumName: 'Different Record' }, makeTrack())).toBe(0);
     expect(scoreCandidate({ ...base, albumName: 'Album' }, makeTrack({ album: '' }))).toBe(0);
@@ -210,456 +197,6 @@ describe('pickBestCandidate', () => {
   });
 });
 
-describe('cleanOvhLyrics', () => {
-  it('strips provider headers, credits, blank lines and repeated triple lines', () => {
-    const repeated = 'Line one that is definitely long enough here';
-    const raw = [
-      'Paroles de la chanson My Song par The Band',
-      'Lyrics by Someone',
-      '',
-      repeated,
-      repeated,
-      repeated,
-      'Submit Corrections',
-      'Final line that is definitely long enough here',
-    ].join('\r\n');
-    expect(cleanOvhLyrics(raw)).toBe(
-      [repeated, repeated, 'Final line that is definitely long enough here'].join('\n'),
-    );
-  });
-
-  it('collapses an all-duplicated block to at most two copies', () => {
-    const line = 'A very long repeated line for testing purposes';
-    expect(cleanOvhLyrics([line, line, line, line].join('\n'))).toBe([line, line].join('\n'));
-  });
-
-  it('returns an empty string for non-strings, short text and unusable content', () => {
-    expect(cleanOvhLyrics(null)).toBe('');
-    expect(cleanOvhLyrics(undefined)).toBe('');
-    expect(cleanOvhLyrics(42)).toBe('');
-    expect(cleanOvhLyrics({ lyrics: 'long' })).toBe('');
-    expect(cleanOvhLyrics('too short')).toBe('');
-    expect(cleanOvhLyrics('Paroles de la chanson X par Y\nLyrics by Z\nSubmit Corrections')).toBe('');
-    expect(cleanOvhLyrics('   \n\r\n  ')).toBe('');
-    expect(cleanOvhLyrics('Instrumental')).toBe('');
-  });
-});
-
-describe('fetchFromLrclib', () => {
-  it('fetches both exact endpoints in parallel when duration is known', async () => {
-    const urls: string[] = [];
-    const fetchImpl: FetchLike = async (url) => {
-      urls.push(url);
-      const path = new URL(url).pathname;
-      if (path === '/api/get' || path === '/api/get-cached') return jsonResponse(lrclibRecord());
-      return jsonResponse({}, 404);
-    };
-    const res = await fetchFromLrclib(
-      makeTrack(),
-      'My Song (Official Video)',
-      'The Band',
-      { signal: new AbortController().signal, fetchImpl },
-    );
-    expect(res).toEqual({
-      ok: true,
-      result: {
-        provider: 'LRCLIB',
-        rawSynced: SYNCED,
-        rawPlain: PLAIN,
-        trackName: 'My Song',
-        artistName: 'The Band',
-        albumName: 'Album',
-        matchScore: 110,
-      },
-    });
-    expect(urls).toHaveLength(2);
-    const paths = urls.map((u) => new URL(u).pathname).sort();
-    expect(paths).toEqual(['/api/get', '/api/get-cached']);
-    for (const url of urls) {
-      const params = new URL(url).searchParams;
-      expect(params.get('track_name')).toBe('My Song');
-      expect(params.get('artist_name')).toBe('The Band');
-      expect(params.get('album_name')).toBe('Album');
-      expect(params.get('duration')).toBe('200');
-    }
-  });
-
-  it('accepts the cached endpoint alone when the live lookup returns 404', async () => {
-    const fetchImpl: FetchLike = async (url) => {
-      const path = new URL(url).pathname;
-      if (path === '/api/get-cached') return jsonResponse(lrclibRecord());
-      return jsonResponse({}, 404);
-    };
-    const res = await fetchFromLrclib(makeTrack(), 'My Song', 'The Band', {
-      signal: new AbortController().signal,
-      fetchImpl,
-    });
-    expect(res.ok).toBe(true);
-    if (res.ok) expect(res.result.matchScore).toBe(110);
-  });
-
-  it('retries the exact endpoint with raw uncleaned metadata when cleaned lookup misses', async () => {
-    const urls: string[] = [];
-    const fetchImpl: FetchLike = async (url) => {
-      urls.push(url);
-      const u = new URL(url);
-      if (u.pathname === '/api/get' && u.searchParams.get('track_name') === 'My Song (Official Video)') {
-        return jsonResponse(lrclibRecord());
-      }
-      return jsonResponse({}, 404);
-    };
-    const res = await fetchFromLrclib(makeTrack(), 'My Song (Official Video)', 'The Band', {
-      signal: new AbortController().signal,
-      fetchImpl,
-    });
-    expect(res.ok).toBe(true);
-    expect(urls).toHaveLength(4);
-    expect(urls.some((u) => u.includes('track_name=My+Song+%28Official+Video%29'))).toBe(true);
-  });
-
-  it('skips the cached endpoint and duration parameter when duration is unknown', async () => {
-    const urls: string[] = [];
-    const fetchImpl: FetchLike = async (url) => {
-      urls.push(url);
-      if (new URL(url).pathname === '/api/get') return jsonResponse(lrclibRecord());
-      return jsonResponse({}, 404);
-    };
-    const res = await fetchFromLrclib(
-      makeTrack({ durationMs: 0 }),
-      'My Song',
-      'The Band',
-      { signal: new AbortController().signal, fetchImpl },
-    );
-    expect(res.ok).toBe(true);
-    if (res.ok) expect(res.result.matchScore).toBe(100);
-    expect(urls).toHaveLength(1);
-    expect(urls[0]).not.toContain('/get-cached');
-    expect(new URL(urls[0]).searchParams.has('duration')).toBe(false);
-  });
-
-  it('searches, scores, hydrates a lyric-less candidate by id, and rejects it if hydration fails', async () => {
-    const candidate = {
-      id: 42,
-      trackName: 'My Song',
-      artistName: 'The Band',
-      albumName: 'Album',
-      duration: 200,
-    };
-    const urls: string[] = [];
-    let hydrateOk = true;
-    const fetchImpl: FetchLike = async (url) => {
-      urls.push(url);
-      const path = new URL(url).pathname;
-      if (path === '/api/search') return jsonResponse([candidate]);
-      if (path === '/api/get/42') {
-        return hydrateOk
-          ? jsonResponse(lrclibRecord({ id: 42 }))
-          : jsonResponse({ error: 'not found' }, 404);
-      }
-      return jsonResponse({}, 404);
-    };
-    const ctx = { signal: new AbortController().signal, fetchImpl };
-    const res = await fetchFromLrclib(makeTrack({ durationMs: 0 }), 'My Song', 'The Band', ctx);
-    expect(res.ok).toBe(true);
-    if (res.ok) {
-      expect(res.result.rawSynced).toBe(SYNCED);
-      expect(res.result.rawPlain).toBe(PLAIN);
-      expect(res.result.matchScore).toBe(100);
-    }
-    expect(urls.some((u) => u.includes('/api/get/42'))).toBe(true);
-    const searchUrl = urls.find((u) => u.includes('/api/search'));
-    expect(searchUrl).toBeDefined();
-    const params = new URL(searchUrl!).searchParams;
-    expect(params.get('track_name')).toBe('My Song');
-    expect(params.get('artist_name')).toBe('The Band');
-
-    // Hydration 404 leaves the candidate without lyrics -> nothing is offered.
-    urls.length = 0;
-    hydrateOk = false;
-    const failed = await fetchFromLrclib(makeTrack({ durationMs: 0 }), 'My Song', 'The Band', {
-      signal: new AbortController().signal,
-      fetchImpl,
-    });
-    expect(failed).toEqual({ ok: false, kind: 'not-found' });
-  });
-
-  it('uses q= queries for later search attempts and accepts candidates with lyrics directly', async () => {
-    const urls: string[] = [];
-    const fetchImpl: FetchLike = async (url) => {
-      urls.push(url);
-      const u = new URL(url);
-      if (u.pathname !== '/api/search') return jsonResponse({}, 404);
-      if (u.searchParams.get('q') === 'My Song The Band') {
-        return jsonResponse([lrclibRecord({ id: 7, duration: 205 })]);
-      }
-      return jsonResponse([]);
-    };
-    const res = await fetchFromLrclib(makeTrack({ durationMs: 0 }), 'My Song', 'The Band', {
-      signal: new AbortController().signal,
-      fetchImpl,
-    });
-    expect(res.ok).toBe(true);
-    const searchUrls = urls.filter((u) => u.includes('/api/search'));
-    expect(searchUrls).toHaveLength(3);
-    expect(new URL(searchUrls[0]).searchParams.has('track_name')).toBe(true);
-    expect(new URL(searchUrls[0]).searchParams.has('q')).toBe(false);
-    expect(new URL(searchUrls[1]).searchParams.get('q')).toBe('My Song The Band');
-    expect(new URL(searchUrls[2]).searchParams.get('q')).toBe('My Song');
-    expect(urls.some((u) => u.includes('/api/get/7'))).toBe(false);
-  });
-
-  it.each([
-    ['instrumental', { instrumental: true }],
-    ['flagged fake', { isFakeLRC: true }],
-  ])('rejects %s records during exact and search lookups', async (_label, flag) => {
-    const fetchImpl: FetchLike = async (url) => {
-      const path = new URL(url).pathname;
-      if (path === '/api/get' || path === '/api/get-cached') return jsonResponse(lrclibRecord(flag));
-      return jsonResponse([], 200);
-    };
-    const breaker = new CircuitBreaker();
-    const res = await fetchFromLrclib(
-      makeTrack({ durationMs: 0 }),
-      'My Song',
-      'The Band',
-      { signal: new AbortController().signal, fetchImpl, breaker },
-    );
-    expect(res).toEqual({ ok: false, kind: 'not-found' });
-    expect(breaker.failureScore).toBe(0);
-  });
-
-  it('drops uniformly-timed fake synced lyrics and falls back to plain lyrics', async () => {
-    const uniform = Array.from({ length: 6 }, (_, i) => `[00:${String(i * 2).padStart(2, '0')}.00]Line ${i}`).join('\n');
-    const fetchImpl: FetchLike = async (url) => {
-      if (new URL(url).pathname === '/api/get') {
-        return jsonResponse(lrclibRecord({ syncedLyrics: uniform, plainLyrics: 'Plain fallback text' }));
-      }
-      return jsonResponse({}, 404);
-    };
-    const res = await fetchFromLrclib(makeTrack(), 'My Song', 'The Band', {
-      signal: new AbortController().signal,
-      fetchImpl,
-    });
-    expect(res.ok).toBe(true);
-    if (res.ok) {
-      expect(res.result.rawSynced).toBe('');
-      expect(res.result.rawPlain).toBe('Plain fallback text');
-      expect(res.result.matchScore).toBe(105);
-    }
-  });
-
-  it('returns not-found for 404s without informing the circuit breaker', async () => {
-    const fetchImpl = vi.fn<FetchLike>(async () => jsonResponse({}, 404));
-    const breaker = new CircuitBreaker();
-    const res = await fetchFromLrclib(makeTrack(), 'My Song', 'The Band', {
-      signal: new AbortController().signal,
-      fetchImpl,
-      breaker,
-    });
-    expect(res).toEqual({ ok: false, kind: 'not-found' });
-    expect(breaker.failureScore).toBe(0);
-    expect(breaker.degraded).toBe(false);
-    // Both exact endpoints plus three search queries.
-    expect(fetchImpl.mock.calls.length).toBeGreaterThanOrEqual(5);
-  });
-
-  it('reports api SERVER and records weighted failures for 500 responses', async () => {
-    const fetchImpl: FetchLike = async (url) => {
-      if (new URL(url).pathname === '/api/search') return jsonResponse({}, 404);
-      return jsonResponse({}, 500);
-    };
-    const breaker = new CircuitBreaker();
-    const res = await fetchFromLrclib(makeTrack(), 'My Song', 'The Band', {
-      signal: new AbortController().signal,
-      fetchImpl,
-      breaker,
-    });
-    expect(res).toEqual({ ok: false, kind: 'api', code: 'SERVER' });
-    // /get-cached + /get failed with SERVER (1.5 each).
-    expect(breaker.failureScore).toBe(3);
-    expect(breaker.degraded).toBe(false);
-  });
-
-  it('returns ABORTED immediately when the context signal is already aborted', async () => {
-    const ac = new AbortController();
-    ac.abort();
-    const fetchImpl = vi.fn<FetchLike>(async () => jsonResponse(lrclibRecord()));
-    const breaker = new CircuitBreaker();
-    const res = await fetchFromLrclib(makeTrack(), 'My Song', 'The Band', {
-      signal: ac.signal,
-      fetchImpl,
-      breaker,
-    });
-    expect(res).toEqual({ ok: false, kind: 'api', code: 'ABORTED' });
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(breaker.failureScore).toBe(0);
-  });
-});
-
-describe('fetchFromLyricsOvh', () => {
-  const longLyrics = 'First line of the song is here\nSecond line of the song is here';
-
-  it('tries the cleaned artist pair, then the first artist pair, and returns plain lyrics', async () => {
-    const calls: string[] = [];
-    const fetchImpl: FetchLike = async (url) => {
-      calls.push(decodeURIComponent(new URL(url).pathname));
-      if (calls.length === 1) return jsonResponse({ error: 'No lyrics found' }, 404);
-      return jsonResponse({
-        lyrics: `Paroles de la chanson My Song par Artist A\n\n${longLyrics}\nSubmit Corrections`,
-      });
-    };
-    const breaker = new CircuitBreaker();
-    const track = makeTrack({
-      title: 'Raw Title',
-      artist: 'Raw Artist',
-      cleanTitle: 'My Song',
-      cleanArtist: 'Artist A & Artist B',
-    });
-    const res = await fetchFromLyricsOvh(track, 'Raw Title', 'Raw Artist', {
-      signal: new AbortController().signal,
-      fetchImpl,
-      breaker,
-    });
-    expect(calls).toEqual(['/v1/Artist A & Artist B/My Song', '/v1/Artist A/My Song']);
-    expect(res).toEqual({
-      ok: true,
-      result: {
-        provider: 'lyrics.ovh',
-        rawSynced: '',
-        rawPlain: longLyrics,
-        trackName: 'Raw Title',
-        artistName: 'Raw Artist',
-        albumName: 'Album',
-        matchScore: 0,
-      },
-    });
-    expect(breaker.failureScore).toBe(0);
-  });
-
-  it('falls back to the raw metadata pair after cleaned pairs miss', async () => {
-    const calls: string[] = [];
-    const fetchImpl: FetchLike = async (url) => {
-      const path = decodeURIComponent(new URL(url).pathname);
-      calls.push(path);
-      if (path === '/v1/Raw Artist/Raw Title') return jsonResponse({ lyrics: longLyrics });
-      return jsonResponse({}, 404);
-    };
-    const track = makeTrack({
-      title: 'Raw Title',
-      artist: 'Raw Artist',
-      cleanTitle: 'My Song',
-      cleanArtist: 'Artist A & Artist B',
-    });
-    const res = await fetchFromLyricsOvh(track, 'Raw Title', 'Raw Artist', {
-      signal: new AbortController().signal,
-      fetchImpl,
-    });
-    expect(res.ok).toBe(true);
-    if (res.ok) expect(res.result.rawPlain).toBe(longLyrics);
-    expect(calls).toEqual([
-      '/v1/Artist A & Artist B/My Song',
-      '/v1/Artist A/My Song',
-      '/v1/Raw Artist/Raw Title',
-    ]);
-  });
-
-  it('deduplicates identical candidate pairs', async () => {
-    const calls: string[] = [];
-    const fetchImpl: FetchLike = async (url) => {
-      calls.push(decodeURIComponent(new URL(url).pathname));
-      return jsonResponse({ lyrics: longLyrics });
-    };
-    const track = makeTrack({
-      title: 'My Song',
-      artist: 'The Band',
-      cleanTitle: 'My Song',
-      cleanArtist: 'The Band',
-    });
-    const res = await fetchFromLyricsOvh(track, 'My Song', 'The Band', {
-      signal: new AbortController().signal,
-      fetchImpl,
-    });
-    expect(res.ok).toBe(true);
-    expect(calls).toEqual(['/v1/The Band/My Song']);
-  });
-
-  it('returns not-found when every pair is 404 or returns unusable text', async () => {
-    const fetchImpl: FetchLike = async (url) => {
-      if (decodeURIComponent(new URL(url).pathname) === '/v1/The Band/My Song') {
-        return jsonResponse({ lyrics: 'too short' });
-      }
-      return jsonResponse({}, 404);
-    };
-    const track = makeTrack({
-      title: 'Raw Title',
-      artist: 'Raw Artist',
-      cleanTitle: 'My Song',
-      cleanArtist: 'Artist A',
-    });
-    const breaker = new CircuitBreaker();
-    const res = await fetchFromLyricsOvh(track, 'Raw Title', 'Raw Artist', {
-      signal: new AbortController().signal,
-      fetchImpl,
-      breaker,
-    });
-    expect(res).toEqual({ ok: false, kind: 'not-found' });
-    expect(breaker.failureScore).toBe(0);
-  });
-
-  it('continues after an API failure and can still succeed on a later pair', async () => {
-    let n = 0;
-    const fetchImpl: FetchLike = async () => {
-      n++;
-      if (n === 1) return jsonResponse({}, 500);
-      return jsonResponse({ lyrics: longLyrics });
-    };
-    // Raw metadata is distinct from the cleaned pair, so the second attempt is reached.
-    const res = await fetchFromLyricsOvh(makeTrack(), 'My Song (Official Video)', 'The Band', {
-      signal: new AbortController().signal,
-      fetchImpl,
-    });
-    expect(res.ok).toBe(true);
-  });
-
-  it('reports the last non-404 API error and informs the breaker', async () => {
-    const fetchImpl: FetchLike = async (url) => {
-      if (decodeURIComponent(new URL(url).pathname) === '/v1/The Band/My Song') {
-        return jsonResponse({}, 500);
-      }
-      return jsonResponse({}, 404);
-    };
-    const breaker = new CircuitBreaker();
-    const track = makeTrack({
-      title: 'Raw Title',
-      artist: 'Raw Artist',
-      cleanTitle: 'My Song',
-      cleanArtist: 'The Band',
-    });
-    const res = await fetchFromLyricsOvh(track, 'Raw Title', 'Raw Artist', {
-      signal: new AbortController().signal,
-      fetchImpl,
-      breaker,
-    });
-    expect(res).toEqual({ ok: false, kind: 'api', code: 'SERVER' });
-    expect(breaker.failureScore).toBe(1.5);
-  });
-
-  it('returns ABORTED without fetching when the context signal is already aborted', async () => {
-    const ac = new AbortController();
-    ac.abort();
-    const fetchImpl = vi.fn<FetchLike>(async () => jsonResponse({ lyrics: longLyrics }));
-    const breaker = new CircuitBreaker();
-    const res = await fetchFromLyricsOvh(makeTrack(), 'My Song', 'The Band', {
-      signal: ac.signal,
-      fetchImpl,
-      breaker,
-    });
-    expect(res).toEqual({ ok: false, kind: 'api', code: 'ABORTED' });
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(breaker.failureScore).toBe(0);
-  });
-});
-
 describe('NetEase helpers', () => {
   it('parses valid cloudsearch results (ar/al/dt) and legacy get results, ignoring malformed entries', () => {
     const out = parseNeteaseSearch({
@@ -699,10 +236,24 @@ describe('NetEase helpers', () => {
     expect(parseNeteaseSearch(null)).toEqual({ ok: false, songs: [] });
   });
 
-  it('strips credit lines and keeps real synced LRC', () => {
+  it('splits leading timestamp tags from the line body', () => {
+    expect(splitTimestamps('[00:01.00][00:05.00]Hello')).toEqual({
+      tags: '[00:01.00][00:05.00]',
+      body: 'Hello',
+    });
+    expect(splitTimestamps('[1000,2000](1000,400,0)Hello')).toEqual({
+      tags: '[1000,2000]',
+      body: '(1000,400,0)Hello',
+    });
+    expect(splitTimestamps('plain line')).toEqual({ tags: '', body: 'plain line' });
+  });
+
+  it('strips text credit lines and keeps real synced LRC', () => {
     const raw = [
-      '[00:00.000] 作词 : The Band',
-      '[00:00.500] Composer: Someone',
+      '[00:00.000] \u4f5c\u8bcd : The Band',
+      '[00:00.200] Composer: Someone',
+      'Lyrics by: Another Person',
+      '[00:00.500] Arranger: Someone Else',
       '[00:01.00]Hello world',
       '[00:04.50]Second line',
     ].join('\r\n');
@@ -712,19 +263,93 @@ describe('NetEase helpers', () => {
     });
   });
 
+  it('strips NetEase JSON credit metadata lines', () => {
+    const raw = [
+      '[00:00.000]{"t":0,"c":[{"tx":"\u4f5c\u8bcd: "},{"tx":"Someone"}]}',
+      '{"t":0,"c":[{"tx":"Composer: "}]}',
+      '[00:01.00]Hello world',
+      '[00:04.50]Second line',
+    ].join('\n');
+    const out = cleanNeteaseLyrics(raw);
+    expect(out).toEqual({ synced: '[00:01.00]Hello world\n[00:04.50]Second line', plain: '' });
+    expect(out.synced).not.toContain('"t"');
+  });
+
+  it('keeps a lyric line that merely starts with a brace but is not JSON metadata', () => {
+    const raw = '[00:01.00]{Hello} world\n[00:04.50]{Second} line';
+    expect(cleanNeteaseLyrics(raw)).toEqual({ synced: raw, plain: '' });
+  });
+
+  it('strips credits from plain-only lyrics too', () => {
+    const raw = [
+      'Lyrics by: Someone',
+      '[00:00.00]{"t":0,"c":[{"tx":"Composer: "}]}',
+      'First line of the song is here',
+      'Second line of the song is here',
+    ].join('\n');
+    expect(cleanNeteaseLyrics(raw)).toEqual({
+      synced: '',
+      plain: 'First line of the song is here\nSecond line of the song is here',
+    });
+  });
+
   it('rejects instrumental placeholders, empty input and synthetic timing', () => {
     expect(cleanNeteaseLyrics('')).toEqual({ synced: '', plain: '' });
     expect(cleanNeteaseLyrics(null)).toEqual({ synced: '', plain: '' });
-    expect(cleanNeteaseLyrics('[00:00.00]纯音乐，请欣赏')).toEqual({ synced: '', plain: '' });
+    expect(cleanNeteaseLyrics('[00:00.00]\u7eaf\u97f3\u4e50\uff0c\u8bf7\u6b23\u8d4f')).toEqual({
+      synced: '',
+      plain: '',
+    });
     const uniform = Array.from({ length: 8 }, (_, i) => `[00:${String(i * 2).padStart(2, '0')}.00]Line ${i}`).join('\n');
     const out = cleanNeteaseLyrics(uniform);
     expect(out.synced).toBe('');
     expect(out.plain).toBe(Array.from({ length: 8 }, (_, i) => `Line ${i}`).join('\n'));
   });
+
+  it('keeps YRC word-timed text as synced output', () => {
+    expect(cleanNeteaseLyrics(YRC)).toEqual({ synced: YRC, plain: '' });
+  });
+
+  it('chooses YRC over LRC when it has word timing and covers most lines', () => {
+    const lrc = '[00:01.00]Hello world\n[00:04.50]Second line';
+    expect(chooseNeteaseLyrics(lrc, YRC)).toEqual({ synced: YRC, plain: '' });
+  });
+
+  it('falls back to LRC when YRC is missing, malformed, lacks word timing or is incomplete', () => {
+    const lrc = '[00:01.00]Hello world\n[00:04.50]Second line\n[00:08.00]Third line';
+    // Missing or empty YRC.
+    expect(chooseNeteaseLyrics(lrc, '')).toEqual({ synced: lrc, plain: '' });
+    expect(chooseNeteaseLyrics(lrc, null)).toEqual({ synced: lrc, plain: '' });
+    // YRC-shaped lines without any word tags do not count as word timing.
+    const noWords = '[1000,2000]Hello world\n[4500,1500]Second line';
+    expect(chooseNeteaseLyrics(lrc, noWords)).toEqual({ synced: lrc, plain: '' });
+    // Only 1 of 3 lines covered (< 50%).
+    const partial = '[1000,2000](1000,400,0)Hello (1500,500,0)world';
+    expect(chooseNeteaseLyrics(lrc, partial)).toEqual({ synced: lrc, plain: '' });
+    // Two of three lines is >= 50%, so YRC wins.
+    const enough = `${YRC}\n[8000,1200](8000,400,0)Third (8400,500,0)line`;
+    expect(chooseNeteaseLyrics(lrc, enough)).toEqual({ synced: enough, plain: '' });
+  });
+
+  it('uses YRC even when there is no LRC at all', () => {
+    expect(chooseNeteaseLyrics('', YRC)).toEqual({ synced: YRC, plain: '' });
+    // With neither payload usable, the LRC result (empty) is returned.
+    expect(chooseNeteaseLyrics('', '')).toEqual({ synced: '', plain: '' });
+  });
+
+  it('keeps plain LRC output when the LRC only has plain text', () => {
+    const plain = 'First line of the song is here\nSecond line of the song is here';
+    const lrcOut = cleanNeteaseLyrics(plain);
+    expect(lrcOut).toEqual({ synced: '', plain });
+    // YRC still wins over plain LRC because it is synced with word timing.
+    expect(chooseNeteaseLyrics(plain, YRC)).toEqual({ synced: YRC, plain: '' });
+    // Empty YRC returns the plain LRC result untouched.
+    expect(chooseNeteaseLyrics(plain, '')).toEqual(lrcOut);
+  });
 });
 
 describe('fetchFromNetease', () => {
-  function searchBody(ids: number[], name = 'My Song', artist = 'The Band'): Record<string, unknown> {
+  function searchBody(ids: number[], name = 'My Song', artist = 'The Band', dt = 200_000): Record<string, unknown> {
     return {
       code: 200,
       result: {
@@ -733,24 +358,25 @@ describe('fetchFromNetease', () => {
           name,
           ar: [{ name: artist }],
           al: { name: 'Album' },
-          dt: 200_000,
+          dt,
         })),
       },
     };
   }
 
-  it('searches, fetches the top candidate lyric and returns cleaned synced NetEase lyrics', async () => {
+  function lyricResponse(lrc: string, yrc = ''): Record<string, unknown> {
+    return { code: 200, lrc: { lyric: lrc }, ...(yrc ? { yrc: { lyric: yrc } } : {}) };
+  }
+
+  it('searches, fetches the top candidate lyric via lyric/v1 and returns cleaned synced NetEase lyrics', async () => {
     const calls: string[] = [];
     const fetchImpl: FetchLike = async (url) => {
       calls.push(url);
       if (url.includes('/api/cloudsearch/pc')) return jsonResponse(searchBody([1874585362]));
-      if (url.includes('/api/song/lyric')) {
-        return jsonResponse({
-          code: 200,
-          lrc: {
-            lyric: '[00:00.000] 作词 : The Band\n[00:01.00]Hello world\n[00:04.50]Second line',
-          },
-        });
+      if (url.includes('/api/song/lyric/v1')) {
+        return jsonResponse(
+          lyricResponse('[00:00.000] \u4f5c\u8bcd : The Band\n[00:01.00]Hello world\n[00:04.50]Second line'),
+        );
       }
       return jsonResponse({}, 404);
     };
@@ -773,22 +399,107 @@ describe('fetchFromNetease', () => {
       },
     });
     expect(calls.some((u) => u.includes('/api/cloudsearch/pc') && u.includes('type=1'))).toBe(true);
-    expect(calls.some((u) => u.includes('/api/song/lyric?id=1874585362'))).toBe(true);
+    expect(calls.some((u) => u.includes('/api/song/lyric/v1?id=1874585362'))).toBe(true);
+    const lyricUrl = calls.find((u) => u.includes('/api/song/lyric/v1'))!;
+    const params = new URL(lyricUrl).searchParams;
+    expect(params.get('cp')).toBe('false');
+    expect(params.get('lv')).toBe('1');
+    expect(params.get('yv')).toBe('1');
+    expect(params.get('tv')).toBe('0');
     expect(breaker.failureScore).toBe(0);
+  });
+
+  it('prefers word-level YRC timing returned alongside the LRC', async () => {
+    const fetchImpl: FetchLike = async (url) => {
+      if (url.includes('/api/cloudsearch/pc')) return jsonResponse(searchBody([42]));
+      if (url.includes('/api/song/lyric/v1')) return jsonResponse(lyricResponse(SYNCED, YRC));
+      return jsonResponse({}, 404);
+    };
+    const res = await fetchFromNetease(makeTrack(), 'My Song', 'The Band', {
+      signal: new AbortController().signal,
+      fetchImpl,
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.result.rawSynced).toBe(YRC);
+      expect(res.result.rawPlain).toBe('');
+      expect(res.result.matchScore).toBe(110);
+    }
+  });
+
+  it('returns plain lyrics when NetEase has no synced lyrics', async () => {
+    const plain = 'First line of the song is here\nSecond line of the song is here';
+    const fetchImpl: FetchLike = async (url) => {
+      if (url.includes('/api/cloudsearch/pc')) return jsonResponse(searchBody([42]));
+      if (url.includes('/api/song/lyric/v1')) return jsonResponse(lyricResponse(plain));
+      return jsonResponse({}, 404);
+    };
+    const res = await fetchFromNetease(makeTrack(), 'My Song', 'The Band', {
+      signal: new AbortController().signal,
+      fetchImpl,
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.result.rawSynced).toBe('');
+      expect(res.result.rawPlain).toBe(plain);
+    }
+  });
+
+  it('prefers a candidate whose duration matches the detected track', async () => {
+    const fetchImpl: FetchLike = async (url) => {
+      if (url.includes('/api/cloudsearch/pc')) {
+        return jsonResponse({
+          code: 200,
+          result: {
+            songs: [
+              { id: 1, name: 'My Song', ar: [{ name: 'The Band' }], al: { name: 'Album' }, dt: 260_000 },
+              { id: 2, name: 'My Song', ar: [{ name: 'The Band' }], al: { name: 'Album' }, dt: 201_000 },
+            ],
+          },
+        });
+      }
+      if (url.includes('/api/song/lyric/v1')) {
+        const id = new URL(url).searchParams.get('id');
+        return jsonResponse(lyricResponse(id === '2' ? YRC : SYNCED));
+      }
+      return jsonResponse({}, 404);
+    };
+    const res = await fetchFromNetease(makeTrack({ durationMs: 200_000 }), 'My Song', 'The Band', {
+      signal: new AbortController().signal,
+      fetchImpl,
+    });
+    expect(res.ok).toBe(true);
+    // The well-matched duration (id 2) is tried first and its YRC lyrics win.
+    if (res.ok) expect(res.result.rawSynced).toBe(YRC);
+  });
+
+  it('tries later search queries when the first query returns nothing', async () => {
+    let searches = 0;
+    const fetchImpl: FetchLike = async (url) => {
+      if (url.includes('/api/cloudsearch/pc')) {
+        searches++;
+        return jsonResponse(searches === 1 ? { code: 200, result: { songs: [] } } : searchBody([42]));
+      }
+      if (url.includes('/api/song/lyric/v1')) return jsonResponse(lyricResponse(SYNCED));
+      return jsonResponse({}, 404);
+    };
+    const res = await fetchFromNetease(makeTrack(), 'My Song', 'The Band', {
+      signal: new AbortController().signal,
+      fetchImpl,
+    });
+    expect(res.ok).toBe(true);
+    expect(searches).toBeGreaterThanOrEqual(2);
   });
 
   it('skips candidates with empty lyrics and tries the next ranked result', async () => {
     const lyricIds: string[] = [];
     const fetchImpl: FetchLike = async (url) => {
       if (url.includes('/api/cloudsearch/pc')) return jsonResponse(searchBody([111, 222]));
-      if (url.includes('/api/song/lyric')) {
+      if (url.includes('/api/song/lyric/v1')) {
         const id = new URL(url).searchParams.get('id') ?? '';
         lyricIds.push(id);
-        if (id === '111') return jsonResponse({ code: 200, lrc: { lyric: '' } });
-        return jsonResponse({
-          code: 200,
-          lrc: { lyric: '[00:01.00]Hello world\n[00:04.50]Second line' },
-        });
+        if (id === '111') return jsonResponse(lyricResponse(''));
+        return jsonResponse(lyricResponse('[00:01.00]Hello world\n[00:04.50]Second line'));
       }
       return jsonResponse({}, 404);
     };
@@ -816,7 +527,7 @@ describe('fetchFromNetease', () => {
 
     const noLyric: FetchLike = async (url) => {
       if (url.includes('/api/cloudsearch/pc')) return jsonResponse(searchBody([111]));
-      if (url.includes('/api/song/lyric')) return jsonResponse({ code: 200, lrc: { lyric: '' } });
+      if (url.includes('/api/song/lyric/v1')) return jsonResponse(lyricResponse(''));
       return jsonResponse({}, 404);
     };
     expect(
@@ -825,6 +536,19 @@ describe('fetchFromNetease', () => {
         fetchImpl: noLyric,
       }),
     ).toEqual({ ok: false, kind: 'not-found' });
+  });
+
+  it('does not match candidates far below the score threshold', async () => {
+    const fetchImpl = vi.fn<FetchLike>(async (url) => {
+      if (url.includes('/api/cloudsearch/pc')) return jsonResponse(searchBody([111], 'Unrelated Song', 'Nobody', 30_000));
+      return jsonResponse(lyricResponse(SYNCED));
+    });
+    const res = await fetchFromNetease(makeTrack(), 'My Song', 'The Band', {
+      signal: new AbortController().signal,
+      fetchImpl,
+    });
+    expect(res).toEqual({ ok: false, kind: 'not-found' });
+    expect(fetchImpl.mock.calls.some(([u]) => u.includes('/api/song/lyric'))).toBe(false);
   });
 
   it('reports API errors and records them on the circuit breaker', async () => {
@@ -850,6 +574,19 @@ describe('fetchFromNetease', () => {
     });
     expect(res2).toEqual({ ok: false, kind: 'api', code: 'SERVER' });
     expect(breaker2.failureScore).toBeGreaterThan(0);
+  });
+
+  it('reports an API error when the lyric endpoint returns a non-200 code for every candidate', async () => {
+    const fetchImpl: FetchLike = async (url) => {
+      if (url.includes('/api/cloudsearch/pc')) return jsonResponse(searchBody([42]));
+      if (url.includes('/api/song/lyric/v1')) return jsonResponse({ code: 500 });
+      return jsonResponse({}, 404);
+    };
+    const res = await fetchFromNetease(makeTrack(), 'My Song', 'The Band', {
+      signal: new AbortController().signal,
+      fetchImpl,
+    });
+    expect(res).toEqual({ ok: false, kind: 'api', code: 'SERVER' });
   });
 
   it('returns ABORTED without fetching when the signal is already aborted', async () => {

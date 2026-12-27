@@ -12,6 +12,8 @@ export interface SyncSnapshot {
   lineProgress: number;
   wordIndex: number;
   wordStates: WordState[];
+  /** Progress (0..1) through the active word; 0 when no word is active or the snapshot is empty. */
+  wordProgress: number;
   wipeProgress: number;
   durationMs: number;
   playing: boolean;
@@ -26,6 +28,19 @@ export interface SnapshotOptions {
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
+}
+
+function activeWordProgress(
+  lyricTimeMs: number,
+  wordIndex: number,
+  states: WordState[],
+  words: LyricLine['words'],
+): number {
+  if (wordIndex < 0 || wordIndex >= words.length || states[wordIndex] !== 'active') return 0;
+  const w = words[wordIndex];
+  const span = w.endMs - w.startMs;
+  if (span <= 0) return 1;
+  return clamp((lyricTimeMs - w.startMs) / span, 0, 1);
 }
 
 /** Binary search: index of the last line with startMs <= time, or -1. */
@@ -61,6 +76,7 @@ export function buildSnapshot(lines: LyricLine[], trackTimeMs: number, opts: Sna
       lineProgress: 0,
       wordIndex: -1,
       wordStates: [],
+      wordProgress: 0,
       wipeProgress: 0,
       durationMs: opts.durationMs ?? 0,
       playing: opts.playing ?? false,
@@ -104,6 +120,7 @@ export function buildSnapshot(lines: LyricLine[], trackTimeMs: number, opts: Sna
     lineProgress: clamp((lyricTimeMs - line.startMs) / span, 0, 1),
     wordIndex,
     wordStates: states,
+    wordProgress: activeWordProgress(lyricTimeMs, wordIndex, states, line.words),
     wipeProgress: clamp(wipe, 0, 1),
     durationMs: opts.durationMs ?? 0,
     playing: opts.playing ?? false,

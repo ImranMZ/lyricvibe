@@ -1,3 +1,5 @@
+import { detectDir } from '../../core/lyrics/script';
+
 /** Bottom-center next-line preview. Hidden for FLOW, when disabled, or when there is no next line. */
 export class PreviewLine {
   private readonly el: HTMLElement;
@@ -27,6 +29,7 @@ export class PreviewLine {
     }
     this.lastText = next;
     this.el.textContent = next ?? '';
+    this.el.dir = next ? detectDir(next) : 'ltr';
     this.apply();
   }
 
@@ -38,5 +41,6 @@ export class PreviewLine {
     this.lastText = null;
     this.el.hidden = true;
     this.el.textContent = '';
+    this.el.dir = 'ltr';
   }
 }

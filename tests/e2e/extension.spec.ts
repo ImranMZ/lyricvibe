@@ -13,6 +13,7 @@ import {
   seekAudio,
   test,
   waitForActiveLine,
+  waitForSynced,
 } from './helpers';
 
 test('popup reflects state and drives toggle, theme, offset nudges, reset, and options sync list', async ({
@@ -36,7 +37,7 @@ test('popup reflects state and drives toggle, theme, offset nudges, reset, and o
   await expect(popup.locator('.pop-state-pill')).toHaveText('On');
   await expect(popup.locator('.pop-toggle')).toHaveText('Hide lyrics');
   await expect(popup.locator('.pop-controls')).toBeVisible();
-  await expect(popup.locator('.pop-status-text')).toHaveText('Synced · LRCLIB', { timeout: 15_000 });
+  await expect(popup.locator('.pop-status-text')).toHaveText('Synced · NetEase', { timeout: 15_000 });
   await expect(popup.locator('.pop-track-title')).toHaveText('Test Song');
   await expect(popup.locator('.pop-track-artist')).toHaveText('E2E Artist');
   await expect.poll(async () => overlayMounted(fixture)).toBe(true);
@@ -48,11 +49,11 @@ test('popup reflects state and drives toggle, theme, offset nudges, reset, and o
           return host?.shadowRoot?.querySelector('.lvx-status')?.textContent ?? '';
         }),
     )
-    .toBe('Synced · LRCLIB');
+    .toBe('Synced · NetEase');
 
   // --- Theme select updates storage and the live overlay --------------------------------
   const select = popup.locator('.pop-select');
-  await expect(select).toHaveValue('samay');
+  await expect(select).toHaveValue('kinetic');
   await select.selectOption('hype');
   await expect.poll(async () => (await readSettings(ext)).theme).toBe('hype');
   await expect(select).toHaveValue('hype');
@@ -120,6 +121,63 @@ test('popup reflects state and drives toggle, theme, offset nudges, reset, and o
   await expect.poll(async () => (await popupState(ext, tabId))?.active).toBe(false);
 });
 
+test('hiding the overlay and turning it back on works on the same page without a refresh', async ({
+  app,
+  ext,
+  fixture,
+  tabId,
+}) => {
+  const popup = await openPopupForTab(app.context, app.extensionId, tabId);
+  await expect(popup.locator('.pop-toggle')).toHaveText('Show lyrics');
+  const hostCount = (): Promise<number> => fixture.evaluate(() => document.querySelectorAll('#lvx-host').length);
+
+  // --- Hide with the HUD close button, then re-enable from the popup --------------------
+  await activateOverlay(ext, tabId, fixture);
+  expect(await hostCount()).toBe(1);
+
+  await fixture.bringToFront();
+  await fixture.evaluate(() => {
+    document.getElementById('lvx-host')?.shadowRoot?.querySelector<HTMLElement>('.lvx-btn-close')?.click();
+  });
+  await expect.poll(async () => overlayMounted(fixture)).toBe(false);
+  await expect.poll(async () => (await popupState(ext, tabId))?.active).toBe(false);
+  await expect(popup.locator('.pop-state-pill')).toHaveText('Off');
+
+  await popup.bringToFront();
+  await popup.locator('.pop-toggle').click();
+  await expect(popup.locator('.pop-state-pill')).toHaveText('On');
+  await expect(popup.locator('.pop-status-text')).toHaveText('Synced · NetEase', { timeout: 15_000 });
+  expect(await overlayMounted(fixture)).toBe(true);
+  await waitForSynced(fixture);
+  expect(await hostCount()).toBe(1);
+
+  // --- Popup toggle off, then on again on the same page ---------------------------------
+  await popup.locator('.pop-toggle').click();
+  await expect(popup.locator('.pop-state-pill')).toHaveText('Off');
+  await expect.poll(async () => overlayMounted(fixture)).toBe(false);
+
+  await popup.locator('.pop-toggle').click();
+  await expect(popup.locator('.pop-state-pill')).toHaveText('On');
+  await expect(popup.locator('.pop-status-text')).toHaveText('Synced · NetEase', { timeout: 15_000 });
+  expect(await overlayMounted(fixture)).toBe(true);
+  await waitForSynced(fixture);
+  expect(await hostCount()).toBe(1);
+
+  // --- Esc hides the overlay; reactivating works immediately ----------------------------
+  await fixture.bringToFront();
+  await fixture.keyboard.press('Escape');
+  await expect.poll(async () => overlayMounted(fixture)).toBe(false);
+  await expect.poll(async () => (await popupState(ext, tabId))?.active).toBe(false);
+  expect(await hostCount()).toBe(0);
+
+  await popup.bringToFront();
+  await popup.locator('.pop-toggle').click();
+  await expect(popup.locator('.pop-state-pill')).toHaveText('On');
+  await expect(popup.locator('.pop-status-text')).toHaveText('Synced · NetEase', { timeout: 15_000 });
+  await waitForSynced(fixture);
+  expect(await hostCount()).toBe(1);
+});
+
 test('options changes propagate live to the overlay and persist across an options reload', async ({
   ext,
   fixture,
@@ -135,14 +193,17 @@ test('options changes propagate live to the overlay and persist across an option
 
   const initialRoot = await readRootState(fixture);
   expect(initialRoot).toMatchObject({
-    theme: 'samay',
-    renderer: 'stage',
+    theme: 'kinetic',
+    renderer: 'kinetic',
     seeThrough: 'false',
     reducedMotion: 'false',
     hasFlow: false,
+    hasKinetic: true,
+    kineticBlobs: 3,
     progressHidden: false,
     previewHidden: false,
     previewText: 'Seventh wave is rising',
+    previewDir: 'ltr',
   });
   expect(initialRoot.activeMomentCount).toBe(1);
 
@@ -206,28 +267,86 @@ test('options changes propagate live to the overlay and persist across an option
   await expect.poll(async () => (await readSettings(ext)).seeThrough).toBe(true);
   await expect.poll(async () => (await readRootState(fixture)).seeThrough).toBe('true');
 
-  // --- Lyrics sources: NetEase fallback toggle ------------------------------------------
-  await expect(ext.locator('#sources')).toContainText('Lyrics sources');
-  const neteaseSwitch = ext.locator('#opt-netease');
-  await expect(neteaseSwitch).toHaveAttribute('aria-checked', 'true');
-  await neteaseSwitch.click();
-  await expect(neteaseSwitch).toHaveAttribute('aria-checked', 'false');
-  await expect.poll(async () => (await readSettings(ext)).neteaseEnabled).toBe(false);
+  // --- Lyrics sources: NetEase is the only provider, always on --------------------------
+  const sources = ext.locator('#sources');
+  await expect(sources).toContainText('Lyrics sources');
+  await expect(sources).toContainText('NetEase Cloud Music');
+  await expect(sources).toContainText('Always on');
+  await expect(ext.locator('#opt-netease')).toHaveCount(0);
+  await expect(sources.locator('.opt-switch')).toHaveCount(0);
 
-  // --- Theme gallery: Flow swaps the renderer live --------------------------------------
+  // --- Global default offset: type + Enter, live overlay, nudges, clamp/round -----------
+  const offsetInput = ext.locator('#opt-default-offset');
+  const offsetEarlier = ext.locator('button[aria-label="Default offset 80 milliseconds earlier"]');
+  const offsetLater = ext.locator('button[aria-label="Default offset 80 milliseconds later"]');
+  await expect(offsetInput).toHaveValue('0');
+
+  await offsetInput.fill('300');
+  await offsetInput.press('Enter');
+  await expect(offsetInput).toHaveValue('300');
+  await expect.poll(async () => (await readSettings(ext)).defaultOffsetMs).toBe(300);
+
+  // At 7.2 s with +300 ms the lyric time is 6.9 s -> line 4.
+  await fixture.bringToFront();
+  const offsetLine = await waitForActiveLine(fixture, 4);
+  expect(offsetLine.text).toBe('Fifth hour is breaking');
+
+  await ext.bringToFront();
+  await offsetEarlier.click();
+  await expect(offsetInput).toHaveValue('220');
+  await expect.poll(async () => (await readSettings(ext)).defaultOffsetMs).toBe(220);
+  await offsetLater.click();
+  await expect(offsetInput).toHaveValue('300');
+  await expect.poll(async () => (await readSettings(ext)).defaultOffsetMs).toBe(300);
+
+  await offsetInput.fill('9999');
+  await offsetInput.press('Enter');
+  await expect(offsetInput).toHaveValue('3000');
+  await expect.poll(async () => (await readSettings(ext)).defaultOffsetMs).toBe(3000);
+
+  await offsetInput.fill('-9999');
+  await offsetInput.press('Enter');
+  await expect(offsetInput).toHaveValue('-3000');
+  await expect.poll(async () => (await readSettings(ext)).defaultOffsetMs).toBe(-3000);
+
+  await offsetInput.fill('80.6');
+  await offsetInput.press('Enter');
+  await expect(offsetInput).toHaveValue('81');
+  await expect.poll(async () => (await readSettings(ext)).defaultOffsetMs).toBe(81);
+
+  await offsetInput.fill('160');
+  await offsetInput.press('Enter');
+  await expect(offsetInput).toHaveValue('160');
+  await expect.poll(async () => (await readSettings(ext)).defaultOffsetMs).toBe(160);
+
+  // With +160 ms the 7.2 s position is lyricTime 7.04 s -> line 5 is still active.
+  await fixture.bringToFront();
+  const offsetLine2 = await waitForActiveLine(fixture, 5);
+  expect(offsetLine2.text).toBe('Sixth note in air');
+
+  // --- Theme gallery: flow swaps the renderer live --------------------------------------
+  await ext.bringToFront();
+  const kineticCard = ext.locator('button.theme-card[data-theme="kinetic"]');
   const flowCard = ext.locator('button.theme-card[data-theme="flow"]');
+  await expect(kineticCard).toHaveAttribute('aria-pressed', 'true');
+  await expect(kineticCard).toHaveAttribute('data-selected', 'true');
   await expect(flowCard).toHaveAttribute('aria-pressed', 'false');
   await flowCard.click();
   await expect(flowCard).toHaveAttribute('aria-pressed', 'true');
   await expect(flowCard).toHaveAttribute('data-selected', 'true');
-  await expect(ext.locator('button.theme-card[data-theme="samay"]')).toHaveAttribute('data-selected', 'false');
+  await expect(kineticCard).toHaveAttribute('data-selected', 'false');
   await expect.poll(async () => (await readSettings(ext)).theme).toBe('flow');
   await expect
     .poll(async () => {
       const state = await readRootState(fixture);
-      return { theme: state.theme, renderer: state.renderer, hasFlow: state.hasFlow };
+      return {
+        theme: state.theme,
+        renderer: state.renderer,
+        hasFlow: state.hasFlow,
+        hasKinetic: state.hasKinetic,
+      };
     })
-    .toEqual({ theme: 'flow', renderer: 'flow', hasFlow: true });
+    .toEqual({ theme: 'flow', renderer: 'flow', hasFlow: true, hasKinetic: false });
 
   // --- The persisted Flow overlay renders the current line once the tab is visible ------
   await fixture.bringToFront();
@@ -249,13 +368,15 @@ test('options changes propagate live to the overlay and persist across an option
   await expect(ext.locator('.opt-range-value')).toHaveText('120%');
   await expect(ext.locator('.opt-range')).toHaveValue('1.2');
   await expect(ext.locator('#opt-see-through')).toHaveAttribute('aria-checked', 'true');
-  await expect(ext.locator('#opt-netease')).toHaveAttribute('aria-checked', 'false');
   await expect(ext.locator('#opt-preview')).toHaveAttribute('aria-checked', 'false');
   await expect(ext.locator('#opt-progress')).toHaveAttribute('aria-checked', 'false');
   await expect(ext.locator('select[aria-labelledby="opt-reduced-label"]')).toHaveValue('off');
+  await expect(ext.locator('#opt-default-offset')).toHaveValue('160');
+  await expect(ext.locator('#opt-netease')).toHaveCount(0);
   await expect(ext.locator('button.theme-card[data-theme="flow"]')).toHaveAttribute('aria-pressed', 'true');
   await expect(ext.locator('button.theme-card[data-theme="flow"]')).toHaveAttribute('data-selected', 'true');
-  await expect(ext.locator('button.theme-card[data-theme="samay"]')).toHaveAttribute('aria-pressed', 'false');
+  await expect(ext.locator('button.theme-card[data-theme="kinetic"]')).toHaveAttribute('aria-pressed', 'false');
+  await expect(ext.locator('button.theme-card[data-theme="kinetic"]')).toHaveAttribute('data-selected', 'false');
 
   await expect(ext.locator('#sync .opt-empty')).toContainText('No per-song offsets yet');
   await expect(ext.locator('#cache .opt-empty')).toContainText('Nothing cached yet');
@@ -268,7 +389,7 @@ test('options changes propagate live to the overlay and persist across an option
     reducedMotion: 'off',
     showProgressBar: false,
     showPreview: false,
-    neteaseEnabled: false,
+    defaultOffsetMs: 160,
   });
 });
 

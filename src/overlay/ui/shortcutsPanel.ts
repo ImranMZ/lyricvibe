@@ -15,7 +15,7 @@ const ROWS: ShortcutRow[] = [
   { keys: ['?'], label: 'Shortcuts panel (also H)', text: '? / H' },
   { keys: ['Esc'], label: 'Close panel, then hide overlay', text: 'Esc' },
   { keys: ['SYNC'], label: 'Reset sync offset for this song (HUD button)', text: 'SYNC' },
-  { keys: ['Ctrl', 'Shift', 'L'], label: 'Toggle LyricVibe from anywhere', text: 'Ctrl+Shift+L' },
+  { keys: ['Ctrl', 'Shift', 'L'], label: 'Toggle Kinetic Lyrics from anywhere', text: 'Ctrl+Shift+L' },
 ];
 
 /** Modal shortcuts panel. Toggled from the HUD or `?`/`H`, auto-hides after 8 seconds. */

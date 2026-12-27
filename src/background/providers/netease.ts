@@ -14,9 +14,12 @@ export const NETEASE_TIMEOUTS = {
   lyric: 8000,
 } as const;
 
-const MAX_QUERIES = 3;
-const MAX_LYRIC_LOOKUPS = 3;
-const MAX_RESULTS = 10;
+const MAX_QUERIES = 4;
+const MAX_RESULTS = 12;
+const MAX_SONGS = 12;
+const MAX_LYRIC_LOOKUPS = 5;
+/** YRC word timing is preferred only when it covers at least this share of the plain LRC lines. */
+const YRC_MIN_COVERAGE = 0.5;
 
 /**
  * Credit lines NetEase prepends to synced lyrics ("作词 : …", "Composer: …"). They are not lyrics
@@ -27,12 +30,31 @@ const CREDIT_LINE =
 
 const INSTRUMENTAL_LINE = /^(?:纯音乐[，,、\s]*请欣赏|此歌曲为没有填词的纯音乐.*)$/;
 
+/** NetEase sometimes embeds credit metadata as JSON lines such as `{"t":0,"c":[{"tx":"作词: "}...]}`. */
+const JSON_CREDIT_SHAPE = /^\{\s*"t"\s*:\s*\d+\s*,\s*"c"\s*:/;
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
 function text(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
+}
+
+/** True when `body` is a NetEase JSON credit/metadata line that must never be rendered as lyrics. */
+function isJsonCreditLine(body: string): boolean {
+  const t = body.trim();
+  if (!t.startsWith('{')) return false;
+  if (JSON_CREDIT_SHAPE.test(t)) return true;
+  if (!t.endsWith('}')) return false;
+  try {
+    const parsed: unknown = JSON.parse(t);
+    if (!isRecord(parsed)) return false;
+    if (typeof parsed.t === 'number' && Array.isArray(parsed.c)) return true;
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export interface NeteaseSong {
@@ -75,15 +97,16 @@ export function parseNeteaseSearch(data: unknown): { ok: boolean; songs: Netease
   return { ok: true, songs };
 }
 
-function splitTimestamps(line: string): { tags: string; body: string } {
+export function splitTimestamps(line: string): { tags: string; body: string } {
   const m = /^((?:\s*\[[^\]]+\])+)(.*)$/.exec(line);
   if (!m) return { tags: '', body: line };
   return { tags: m[1], body: m[2] };
 }
 
 /**
- * Clean a NetEase LRC payload: drop credit lines and instrumental placeholders, reject synthetic
- * (uniformly spaced) timestamps, and fall back to plain text when no usable timestamps remain.
+ * Clean a NetEase LRC/YRC payload: drop credit lines (text or JSON metadata), instrumental
+ * placeholders and synthetic (uniformly spaced) timestamps; fall back to plain text when no usable
+ * timestamps remain.
  */
 export function cleanNeteaseLyrics(raw: unknown): { synced: string; plain: string } {
   const src = typeof raw === 'string' ? raw.replace(/\r/g, '') : '';
@@ -91,6 +114,7 @@ export function cleanNeteaseLyrics(raw: unknown): { synced: string; plain: strin
   const kept: string[] = [];
   for (const line of src.split('\n')) {
     const { tags, body } = splitTimestamps(line);
+    if (isJsonCreditLine(body)) continue;
     const trimmed = body.trim();
     if (!trimmed) {
       if (tags) kept.push(line.trimEnd());
@@ -119,6 +143,24 @@ export function cleanNeteaseLyrics(raw: unknown): { synced: string; plain: strin
   return { synced: '', plain };
 }
 
+/**
+ * Choose between NetEase's LRC (line-timed) and YRC (word-timed) payloads. YRC is preferred when it
+ * parses into word-timed lines and covers most of the LRC lines; otherwise the LRC is used. Both are
+ * returned as raw text that `parseLrc` understands (YRC lines carry word timings).
+ */
+export function chooseNeteaseLyrics(lrcRaw: unknown, yrcRaw: unknown): { synced: string; plain: string } {
+  const lrc = cleanNeteaseLyrics(lrcRaw);
+  const yrc = cleanNeteaseLyrics(yrcRaw);
+  if (!yrc.synced) return lrc;
+  const yrcParsed = parseLrc(yrc.synced);
+  if (!yrcParsed.synced || yrcParsed.lines.length === 0 || !yrcParsed.hasWordTiming) return lrc;
+  if (isFakeLrc(yrcParsed)) return lrc;
+  const lrcParsed = lrc.synced ? parseLrc(lrc.synced) : null;
+  const lrcCount = lrcParsed && lrcParsed.synced ? lrcParsed.lines.length : 0;
+  if (lrcCount > 0 && yrcParsed.lines.length < Math.ceil(lrcCount * YRC_MIN_COVERAGE)) return lrc;
+  return yrc;
+}
+
 function toCandidate(song: NeteaseSong, lyrics?: { synced: string; plain: string }): ScoreCandidate {
   return {
     trackName: song.name,
@@ -131,13 +173,27 @@ function toCandidate(song: NeteaseSong, lyrics?: { synced: string; plain: string
   };
 }
 
+/** Ranking score before lyric lookup: shared scorer plus a stronger duration preference. */
+function preRankScore(song: NeteaseSong, track: TrackInfo): number {
+  let score = scoreCandidate(toCandidate(song), track);
+  if (track.durationMs > 0 && song.durationMs > 0) {
+    const diff = Math.abs(song.durationMs - track.durationMs);
+    if (diff <= 3000) score += 6;
+    else if (diff <= 8000) score += 2;
+    else if (diff > 30000) score -= 15;
+  }
+  return score;
+}
+
 /**
- * NetEase Cloud Music lookup (third provider, unofficial public endpoints):
- *  1. `/api/cloudsearch/pc` over up to three cleaned queries (songs only, limit 10)
- *  2. rank candidates by the shared scorer, then fetch `/api/song/lyric` for the best few until
- *     one returns usable lyrics (several NetEase entries for a song carry no lyric at all)
- * Same contracts as the other providers: per-request API errors are reported as an outcome and
- * only transport/API failures are recorded on the circuit breaker.
+ * NetEase Cloud Music lookup (the only lyrics provider):
+ *  1. `/api/cloudsearch/pc` over up to four cleaned queries (songs only, limit 12)
+ *  2. rank candidates by the shared scorer plus a duration-match preference, then query
+ *     `/api/song/lyric/v1` for the best few until one returns usable lyrics (several NetEase
+ *     entries for a song carry no lyric at all). Word-level `yrc` timing is preferred over `lrc`
+ *     when it is complete enough.
+ * Per-request API errors are reported as an outcome; only transport/API failures are recorded on
+ * the circuit breaker.
  */
 export async function fetchFromNetease(
   track: TrackInfo,
@@ -189,28 +245,39 @@ export async function fetchFromNetease(
       seen.add(song.id);
       songs.push(song);
     }
-    if (songs.length >= 6) break;
+    if (songs.length >= MAX_SONGS) break;
   }
 
   if (songs.length > 0) {
     // A synced match earns +5 in the shared scorer, so pre-rank one notch below the threshold.
     const ranked = songs
-      .map((song) => ({ song, score: scoreCandidate(toCandidate(song), track) }))
-      .filter((r) => r.score >= MATCH_THRESHOLD - 5)
-      .sort((a, b) => b.score - a.score)
+      .map((song) => ({ song, rank: preRankScore(song, track) }))
+      .filter((r) => r.rank >= MATCH_THRESHOLD - 5)
+      .sort((a, b) => b.rank - a.rank)
       .slice(0, MAX_LYRIC_LOOKUPS);
 
     for (const { song } of ranked) {
       if (ctx.signal.aborted) break;
-      const params = new URLSearchParams({ id: String(song.id), lv: '1', kv: '1', tv: '-1' });
-      const res = await request(`${BASE}/api/song/lyric?${params.toString()}`, NETEASE_TIMEOUTS.lyric);
+      const params = new URLSearchParams({
+        id: String(song.id),
+        cp: 'false',
+        lv: '1',
+        kv: '1',
+        tv: '0',
+        yv: '1',
+        ytv: '0',
+        yrv: '0',
+      });
+      const res = await request(`${BASE}/api/song/lyric/v1?${params.toString()}`, NETEASE_TIMEOUTS.lyric);
       if (!res.ok) continue;
       const body = isRecord(res.data) ? res.data : null;
       if (body && typeof body.code === 'number' && body.code !== 200) {
         lastError = 'SERVER';
         continue;
       }
-      const lyrics = cleanNeteaseLyrics(body && isRecord(body.lrc) ? body.lrc.lyric : '');
+      const lrcRaw = body && isRecord(body.lrc) ? body.lrc.lyric : '';
+      const yrcRaw = body && isRecord(body.yrc) ? body.yrc.lyric : '';
+      const lyrics = chooseNeteaseLyrics(lrcRaw, yrcRaw);
       if (!lyrics.synced && !lyrics.plain) continue;
       const finalScore = scoreCandidate(toCandidate(song, lyrics), track);
       if (finalScore < MATCH_THRESHOLD) continue;

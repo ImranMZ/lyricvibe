@@ -18,10 +18,8 @@ export interface FixtureLine {
 
 /**
  * 14-line fixture LRC. Every line has 4 words; 13 gaps with median 1.2 s.
- * Deterministic pacing lead for the default `samay` theme (no theme bias):
- *   gapLead = -clamp(round(1200 * 0.1), 40, 180) = -120 ms
- *   densityLead = -clamp(round(4 * 6), 0, 60) = -24 ms
- *   lead = -144 ms  ->  a line becomes active when trackTime = line.timeMs - 144 ms.
+ * Lines activate exactly at their timestamps (no hidden pacing lead): a line becomes active when
+ * trackTime = line.timeMs, plus any saved default or per-song offset.
  */
 export const LINES: FixtureLine[] = [
   { timeMs: 1000, text: 'First light on water' },
@@ -40,7 +38,7 @@ export const LINES: FixtureLine[] = [
   { timeMs: 19000, text: 'Fourteenth line fades away' },
 ];
 
-export const EXPECTED_LEAD_MS = -144;
+export const EXPECTED_LEAD_MS = 0;
 export const FIXTURE_PATH = '/player.html?lvxTest=1';
 export const TEST_TRACK_KEY = 'e2e artist|test song';
 export const OFFSET_KEY = `lvx.v2.offset.${TEST_TRACK_KEY}`;
@@ -67,7 +65,7 @@ export function buildTestPayload(): LyricsPayload {
       album: 'E2E Album',
       durationMs: 60_000,
       trackKey: TEST_TRACK_KEY,
-      provider: 'LRCLIB',
+      provider: 'NetEase',
       hasWordTiming: false,
       synced: true,
     },
@@ -93,9 +91,9 @@ export interface E2EApp {
 
 /**
  * Copy `dist/` into a throwaway directory and grant the local fixture origin host access.
- * Production keeps its minimal host permissions (music sites + lyrics APIs); the test-only
- * manifest adds `http://127.0.0.1/*` so `chrome.scripting.executeScript` can inject into the
- * fixture page without a real user gesture granting `activeTab`.
+ * Production keeps its minimal host permissions (music.163.com only); the test-only manifest adds
+ * `http://127.0.0.1/*` so `chrome.scripting.executeScript` can inject into the fixture page without
+ * a real user gesture granting `activeTab`.
  */
 function prepareTestExtension(): string {
   if (!existsSync(path.join(distDir, 'manifest.json'))) {
@@ -119,6 +117,7 @@ export async function launchApp(): Promise<E2EApp> {
     channel: 'chromium',
     headless: true,
     viewport: { width: 1280, height: 720 },
+    reducedMotion: 'no-preference',
     args: [
       `--disable-extensions-except=${extensionDir}`,
       `--load-extension=${extensionDir}`,
@@ -229,7 +228,7 @@ export async function readSettings(extPage: Page): Promise<Settings> {
 // ---------------------------------------------------------------------------
 
 /** Wait until the overlay HUD reports the fixture lyrics as synced. */
-export async function waitForSynced(page: Page, label = 'Synced · LRCLIB', timeout = 20_000): Promise<void> {
+export async function waitForSynced(page: Page, label = 'Synced · NetEase', timeout = 20_000): Promise<void> {
   await expect
     .poll(
       async () =>
@@ -313,11 +312,15 @@ export interface RootState {
   seeThrough: string | null;
   reducedMotion: string | null;
   hasFlow: boolean;
+  hasKinetic: boolean;
+  kineticBlobs: number;
   activeMomentCount: number;
   progressHidden: boolean | null;
   progressFillTransform: string;
   previewHidden: boolean | null;
   previewText: string;
+  previewDir: string;
+  previewFontFamily: string;
 }
 
 export async function readRootState(page: Page): Promise<RootState> {
@@ -332,11 +335,15 @@ export async function readRootState(page: Page): Promise<RootState> {
       seeThrough: root?.dataset.seeThrough ?? null,
       reducedMotion: root?.dataset.reducedMotion ?? null,
       hasFlow: !!root?.querySelector('.lvx-flow'),
+      hasKinetic: !!root?.querySelector('.lvx-kinetic'),
+      kineticBlobs: root ? root.querySelectorAll('.lvx-blob').length : 0,
       activeMomentCount: root ? root.querySelectorAll('.lvx-moment.is-active').length : 0,
       progressHidden: progress ? progress.hidden : null,
       progressFillTransform: progressFill?.style.transform ?? '',
       previewHidden: preview ? preview.hidden : null,
       previewText: preview?.textContent ?? '',
+      previewDir: preview?.dir ?? '',
+      previewFontFamily: preview ? getComputedStyle(preview).fontFamily : '',
     };
   });
 }
@@ -349,12 +356,23 @@ export interface ActiveLineState {
   line: number;
   text: string;
   wipe: string;
+  wipeWidth: number;
+  wipeOriginX: number;
   innerOpacity: string;
   innerTransform: string;
   activeWords: number;
   doneWords: number;
   upcomingWords: number;
+  wordProgress: string;
+  dir: string;
+  layerDirs: string[];
+  rowDirections: string[];
   layerFontSizes: string[];
+  layerFontFamilies: string[];
+  layerLetterSpacings: string[];
+  layerTextTransforms: string[];
+  layerLineHeights: string[];
+  wordLefts: number[];
 }
 
 export async function readActiveLine(page: Page): Promise<ActiveLineState | null> {
@@ -366,17 +384,42 @@ export async function readActiveLine(page: Page): Promise<ActiveLineState | null
     if (!el) return null;
     const inner = el.querySelector<HTMLElement>('.lvx-moment-inner');
     const tokens = Array.from(el.querySelectorAll('.lvx-word')).map((w) => w.textContent ?? '');
-    const layers = Array.from(el.querySelectorAll<HTMLElement>('.lvx-layer')).map((l) => getComputedStyle(l).fontSize);
+    const layerEls = Array.from(el.querySelectorAll<HTMLElement>('.lvx-layer'));
+    const layerStyles = layerEls.map((l) => getComputedStyle(l));
+    const rowDirections = Array.from(el.querySelectorAll<HTMLElement>('.lvx-word-row')).map(
+      (r) => getComputedStyle(r).direction,
+    );
+    const wipeBar = el.querySelector<HTMLElement>('.lvx-wipe-bar');
+    const wipeWidth = wipeBar?.offsetWidth ?? 0;
+    let wipeOriginX = Number.NaN;
+    if (wipeBar) {
+      const raw = getComputedStyle(wipeBar).transformOrigin.split(' ')[0] ?? '';
+      wipeOriginX = raw.endsWith('%') ? (parseFloat(raw) / 100) * wipeWidth : parseFloat(raw);
+    }
+    const wordLefts = Array.from(el.querySelectorAll<HTMLElement>('.lvx-word')).map(
+      (w) => w.getBoundingClientRect().left,
+    );
     return {
       line: Number(el.dataset.line),
       text: tokens.join(' '),
       wipe: el.style.getPropertyValue('--lvx-wipe'),
+      wipeWidth,
+      wipeOriginX,
       innerOpacity: inner?.style.opacity ?? '',
       innerTransform: inner?.style.transform ?? '',
       activeWords: el.querySelectorAll('.lvx-word.is-active').length,
       doneWords: el.querySelectorAll('.lvx-word.is-done').length,
       upcomingWords: el.querySelectorAll('.lvx-word.is-upcoming').length,
-      layerFontSizes: layers,
+      wordProgress: el.style.getPropertyValue('--lvx-word-progress'),
+      dir: el.dir,
+      layerDirs: layerEls.map((l) => l.dir),
+      rowDirections,
+      layerFontSizes: layerStyles.map((s) => s.fontSize),
+      layerFontFamilies: layerStyles.map((s) => s.fontFamily),
+      layerLetterSpacings: layerStyles.map((s) => s.letterSpacing),
+      layerTextTransforms: layerStyles.map((s) => s.textTransform),
+      layerLineHeights: layerStyles.map((s) => s.lineHeight),
+      wordLefts,
     };
   });
 }
@@ -404,10 +447,20 @@ export interface FlowSlotState {
   text: string;
   current: boolean;
   wipe: string;
+  wipeWidth: number;
+  wipeOriginX: number;
   activeWords: number;
   doneWords: number;
   upcomingWords: number;
+  dir: string;
+  layerDirs: string[];
+  rowDirections: string[];
   layerFontSizes: string[];
+  layerFontFamilies: string[];
+  layerLetterSpacings: string[];
+  layerTextTransforms: string[];
+  layerLineHeights: string[];
+  wordLefts: number[];
 }
 
 export async function readFlowSlots(page: Page): Promise<FlowSlotState[]> {
@@ -417,21 +470,128 @@ export async function readFlowSlots(page: Page): Promise<FlowSlotState[]> {
     if (!flow) return [];
     const rows = Array.from(flow.querySelectorAll<HTMLElement>('.lvx-flow-slot')).map((slot) => {
       const tokens = Array.from(slot.querySelectorAll('.lvx-word')).map((w) => w.textContent ?? '');
-      const layers = Array.from(slot.querySelectorAll<HTMLElement>('.lvx-layer')).map((l) => getComputedStyle(l).fontSize);
+      const layerEls = Array.from(slot.querySelectorAll<HTMLElement>('.lvx-layer'));
+      const layerStyles = layerEls.map((l) => getComputedStyle(l));
+      const rowDirections = Array.from(slot.querySelectorAll<HTMLElement>('.lvx-word-row')).map(
+        (r) => getComputedStyle(r).direction,
+      );
+      const wipeBar = slot.querySelector<HTMLElement>('.lvx-wipe-bar');
+      const wipeWidth = wipeBar?.offsetWidth ?? 0;
+      let wipeOriginX = Number.NaN;
+      if (wipeBar) {
+        const raw = getComputedStyle(wipeBar).transformOrigin.split(' ')[0] ?? '';
+        wipeOriginX = raw.endsWith('%') ? (parseFloat(raw) / 100) * wipeWidth : parseFloat(raw);
+      }
+      const wordLefts = Array.from(slot.querySelectorAll<HTMLElement>('.lvx-word')).map(
+        (w) => w.getBoundingClientRect().left,
+      );
       return {
         pos: Number(slot.dataset.pos),
         opacity: parseFloat(getComputedStyle(slot).opacity),
         text: tokens.join(' '),
         current: slot.classList.contains('is-current'),
         wipe: slot.style.getPropertyValue('--lvx-wipe'),
+        wipeWidth,
+        wipeOriginX,
         activeWords: slot.querySelectorAll('.lvx-word.is-active').length,
         doneWords: slot.querySelectorAll('.lvx-word.is-done').length,
         upcomingWords: slot.querySelectorAll('.lvx-word.is-upcoming').length,
-        layerFontSizes: layers,
+        dir: slot.dir,
+        layerDirs: layerEls.map((l) => l.dir),
+        rowDirections,
+        layerFontSizes: layerStyles.map((s) => s.fontSize),
+        layerFontFamilies: layerStyles.map((s) => s.fontFamily),
+        layerLetterSpacings: layerStyles.map((s) => s.letterSpacing),
+        layerTextTransforms: layerStyles.map((s) => s.textTransform),
+        layerLineHeights: layerStyles.map((s) => s.lineHeight),
+        wordLefts,
       };
     });
     rows.sort((a, b) => a.pos - b.pos);
     return rows;
+  });
+}
+
+export interface KineticVisuals {
+  blobAnimations: string[];
+  blobOpacities: number[];
+  activeWordTransform: string;
+  activeWordBackground: string;
+  activeWordFillColor: string;
+  activeWordTextShadow: string;
+}
+
+/** Computed styles of the kinetic ambient blobs and the currently active word. */
+export async function readKineticVisuals(page: Page): Promise<KineticVisuals> {
+  return page.evaluate(() => {
+    const root = document.getElementById('lvx-host')?.shadowRoot;
+    const blobs = Array.from(root?.querySelectorAll<HTMLElement>('.lvx-blob') ?? []);
+    const blobStyles = blobs.map((b) => getComputedStyle(b));
+    const word = root?.querySelector<HTMLElement>('.lvx-moment.is-active .lvx-word.is-active') ?? null;
+    const ws = word ? getComputedStyle(word) : null;
+    return {
+      blobAnimations: blobStyles.map((s) => s.animationName),
+      blobOpacities: blobStyles.map((s) => parseFloat(s.opacity)),
+      activeWordTransform: ws?.transform ?? '',
+      activeWordBackground: ws?.backgroundImage ?? '',
+      activeWordFillColor: ws ? ws.getPropertyValue('-webkit-text-fill-color') : '',
+      activeWordTextShadow: ws?.textShadow ?? '',
+    };
+  });
+}
+
+export interface WordActivationEntry {
+  line: number;
+  word: number;
+  time: number;
+}
+
+/** Record the audio.currentTime at which each word first becomes active (word-by-word probe). */
+export async function startWordActivationLog(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    interface Entry {
+      line: number;
+      word: number;
+      time: number;
+    }
+    const w = window as unknown as {
+      __lvxWordLog?: Entry[];
+      __lvxWordObs?: MutationObserver;
+    };
+    const audio = document.getElementById('player') as HTMLAudioElement;
+    const stage = document.getElementById('lvx-host')?.shadowRoot?.querySelector('.lvx-stage');
+    if (!stage) throw new Error('Overlay stage not found');
+    w.__lvxWordObs?.disconnect();
+    const log: Entry[] = [];
+    w.__lvxWordLog = log;
+    const scan = (): void => {
+      const moments = Array.from(stage.querySelectorAll<HTMLElement>('.lvx-moment.is-active'));
+      for (const moment of moments) {
+        const line = Number(moment.dataset.line);
+        if (!Number.isFinite(line)) continue;
+        const words = Array.from(moment.querySelectorAll<HTMLElement>('.lvx-word'));
+        for (let i = 0; i < words.length; i += 1) {
+          if (!words[i].classList.contains('is-active')) continue;
+          if (log.some((e) => e.line === line && e.word === i)) continue;
+          log.push({ line, word: i, time: audio.currentTime });
+        }
+      }
+    };
+    const mo = new MutationObserver(scan);
+    mo.observe(stage, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+    w.__lvxWordObs = mo;
+  });
+}
+
+export async function readWordActivationLog(page: Page): Promise<WordActivationEntry[]> {
+  return page.evaluate(() => {
+    const w = window as unknown as { __lvxWordLog?: Array<{ line: number; word: number; time: number }> };
+    return w.__lvxWordLog ? [...w.__lvxWordLog] : [];
   });
 }
 

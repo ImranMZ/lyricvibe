@@ -5,7 +5,11 @@ export const OFFSET_PREFIX = 'lvx.v2.offset.';
 export const CACHE_PREFIX = 'lvx.v2.cache.';
 export const NEG_KEY = 'lvx.v2.neg';
 export const MIGRATED_KEY = 'lvx.v2.migrated';
+export const SOURCE_MIGRATION_KEY = 'lvx.v2.sourceMigration';
 export const TEST_LYRICS_KEY = 'lvx.v2.testLyrics';
+
+/** Allowed range for the global default lyric offset (ms). */
+export const MAX_DEFAULT_OFFSET_MS = 3000;
 
 export type ReducedMotionPref = 'system' | 'on' | 'off';
 
@@ -18,8 +22,11 @@ export interface Settings {
   hudAutoHideMs: number;
   showProgressBar: boolean;
   showPreview: boolean;
-  /** Query NetEase Cloud Music as an extra fallback between LRCLIB and lyrics.ovh. */
-  neteaseEnabled: boolean;
+  /**
+   * Global lyric offset in ms added to every track's timestamps (positive = later, negative =
+   * earlier). Per-track offsets are added on top; both default to 0.
+   */
+  defaultOffsetMs: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -31,7 +38,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hudAutoHideMs: 3400,
   showProgressBar: true,
   showPreview: true,
-  neteaseEnabled: true,
+  defaultOffsetMs: 0,
 };
 
 export interface StorageAreaLike {
@@ -55,6 +62,10 @@ export function sanitizeSettings(input: unknown): Settings {
     typeof src.hudAutoHideMs === 'number' && Number.isFinite(src.hudAutoHideMs)
       ? clamp(Math.round(src.hudAutoHideMs), 0, 60000)
       : d.hudAutoHideMs;
+  const defaultOffsetMs =
+    typeof src.defaultOffsetMs === 'number' && Number.isFinite(src.defaultOffsetMs)
+      ? clamp(Math.round(src.defaultOffsetMs), -MAX_DEFAULT_OFFSET_MS, MAX_DEFAULT_OFFSET_MS)
+      : d.defaultOffsetMs;
   return {
     version: 2,
     theme: isThemeId(src.theme) ? src.theme : d.theme,
@@ -67,7 +78,7 @@ export function sanitizeSettings(input: unknown): Settings {
     hudAutoHideMs: hud,
     showProgressBar: typeof src.showProgressBar === 'boolean' ? src.showProgressBar : d.showProgressBar,
     showPreview: typeof src.showPreview === 'boolean' ? src.showPreview : d.showPreview,
-    neteaseEnabled: typeof src.neteaseEnabled === 'boolean' ? src.neteaseEnabled : d.neteaseEnabled,
+    defaultOffsetMs,
   };
 }
 
@@ -148,6 +159,31 @@ export async function listOffsets(area: StorageAreaLike = defaultLocalArea()): P
 export async function clearAllOffsets(area: StorageAreaLike = defaultLocalArea()): Promise<void> {
   const entries = await listOffsets(area);
   if (entries.length > 0) await area.remove(entries.map((e) => offsetKey(e.trackKey)));
+}
+
+/**
+ * One-time cleanup after switching lyrics to NetEase only: cached lyrics (which may have come from
+ * the removed LRCLIB / lyrics.ovh providers, or from a NetEase lookup before YRC word timing) and
+ * negative misses are dropped from both local and session storage. Keyed by
+ * `SOURCE_MIGRATION_KEY` so it runs once per browser profile.
+ */
+export async function purgeLegacyLyricsData(
+  local: StorageAreaLike = defaultLocalArea(),
+  session: StorageAreaLike = defaultSessionArea(),
+): Promise<boolean> {
+  const flag = await local.get(SOURCE_MIGRATION_KEY);
+  if (flag[SOURCE_MIGRATION_KEY]) return false;
+  for (const area of [local, session]) {
+    try {
+      const all = await area.get(null);
+      const keys = Object.keys(all).filter((k) => k.startsWith(CACHE_PREFIX) || k === NEG_KEY);
+      if (keys.length > 0) await area.remove(keys);
+    } catch {
+      // best-effort per area
+    }
+  }
+  await local.set({ [SOURCE_MIGRATION_KEY]: true });
+  return true;
 }
 
 /**

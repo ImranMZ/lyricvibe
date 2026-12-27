@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   CACHE_PREFIX,
   DEFAULT_SETTINGS,
+  MAX_DEFAULT_OFFSET_MS,
   MIGRATED_KEY,
+  NEG_KEY,
   OFFSET_PREFIX,
   SETTINGS_KEY,
+  SOURCE_MIGRATION_KEY,
   clearAllOffsets,
   clearOffset,
   getOffset,
@@ -12,6 +15,7 @@ import {
   listOffsets,
   migrateV1,
   offsetKey,
+  purgeLegacyLyricsData,
   sanitizeSettings,
   saveSettings,
   setOffset,
@@ -36,7 +40,7 @@ describe('sanitizeSettings', () => {
         hudAutoHideMs: 1200,
         showProgressBar: false,
         showPreview: false,
-        neteaseEnabled: false,
+        defaultOffsetMs: -160,
       }),
     ).toEqual({
       version: 2,
@@ -47,16 +51,31 @@ describe('sanitizeSettings', () => {
       hudAutoHideMs: 1200,
       showProgressBar: false,
       showPreview: false,
-      neteaseEnabled: false,
+      defaultOffsetMs: -160,
     });
   });
 
-  it('defaults the NetEase toggle to on and ignores non-boolean values', () => {
-    expect(DEFAULT_SETTINGS.neteaseEnabled).toBe(true);
-    expect(sanitizeSettings({}).neteaseEnabled).toBe(true);
-    expect(sanitizeSettings({ neteaseEnabled: 'no' }).neteaseEnabled).toBe(true);
-    expect(sanitizeSettings({ neteaseEnabled: false }).neteaseEnabled).toBe(false);
-    expect(sanitizeSettings({ neteaseEnabled: 0 }).neteaseEnabled).toBe(true);
+  it('defaults the global offset to 0 and drops the removed neteaseEnabled flag', () => {
+    expect(DEFAULT_SETTINGS.defaultOffsetMs).toBe(0);
+    expect(DEFAULT_SETTINGS.theme).toBe('kinetic');
+    expect(sanitizeSettings({}).defaultOffsetMs).toBe(0);
+    const legacy = sanitizeSettings({ neteaseEnabled: false }) as unknown as Record<string, unknown>;
+    expect('neteaseEnabled' in legacy).toBe(false);
+  });
+
+  it('clamps and rounds defaultOffsetMs to ±3000 ms', () => {
+    expect(MAX_DEFAULT_OFFSET_MS).toBe(3000);
+    expect(sanitizeSettings({ defaultOffsetMs: 9999 }).defaultOffsetMs).toBe(3000);
+    expect(sanitizeSettings({ defaultOffsetMs: -9999 }).defaultOffsetMs).toBe(-3000);
+    expect(sanitizeSettings({ defaultOffsetMs: 80.6 }).defaultOffsetMs).toBe(81);
+    expect(sanitizeSettings({ defaultOffsetMs: -80.4 }).defaultOffsetMs).toBe(-80);
+    expect(sanitizeSettings({ defaultOffsetMs: Number.NaN }).defaultOffsetMs).toBe(0);
+    expect(sanitizeSettings({ defaultOffsetMs: Infinity }).defaultOffsetMs).toBe(0);
+    expect(sanitizeSettings({ defaultOffsetMs: '80' }).defaultOffsetMs).toBe(0);
+  });
+
+  it('accepts the new kinetic theme id', () => {
+    expect(sanitizeSettings({ theme: 'kinetic' }).theme).toBe('kinetic');
   });
 
   it('rejects unknown themes and invalid enum values', () => {
@@ -91,7 +110,7 @@ describe('getSettings / saveSettings', () => {
   it('sanitizes corrupt stored settings', async () => {
     const area = memoryArea({ [SETTINGS_KEY]: { theme: 'nope', fontSizeScale: 99 } });
     const s = await getSettings(area);
-    expect(s.theme).toBe('samay');
+    expect(s.theme).toBe('kinetic');
     expect(s.fontSizeScale).toBe(1.6);
   });
 
@@ -110,7 +129,58 @@ describe('getSettings / saveSettings', () => {
     const area = memoryArea();
     const saved = await saveSettings({ fontSizeScale: 5, theme: 'not-real' as never }, area);
     expect(saved.fontSizeScale).toBe(1.6);
-    expect(saved.theme).toBe('samay');
+    expect(saved.theme).toBe('kinetic');
+  });
+
+  it('persists the default offset alongside per-track offsets', async () => {
+    const area = memoryArea();
+    const saved = await saveSettings({ defaultOffsetMs: 240 }, area);
+    expect(saved.defaultOffsetMs).toBe(240);
+    expect(await getSettings(area)).toEqual({ ...DEFAULT_SETTINGS, defaultOffsetMs: 240 });
+    await setOffset('artist|song', 80, area);
+    expect(await getSettings(area)).toMatchObject({ defaultOffsetMs: 240 });
+    expect(await getOffset('artist|song', area)).toBe(80);
+  });
+});
+
+describe('purgeLegacyLyricsData', () => {
+  it('removes cached lyrics and negative markers from local and session once', async () => {
+    const local = memoryArea({
+      [CACHE_PREFIX + 'a|one']: { rawSynced: '[00:01.00]old' },
+      [CACHE_PREFIX + 'b|two']: { rawSynced: '[00:02.00]old' },
+      [NEG_KEY]: { 'c|three': 5 },
+      [SETTINGS_KEY]: { theme: 'neon' },
+      [`${OFFSET_PREFIX}a|one`]: 80,
+    });
+    const session = memoryArea({
+      [CACHE_PREFIX + 'a|one']: { rawSynced: '[00:01.00]old' },
+      [NEG_KEY]: { 'c|three': 5 },
+      'lvx.v2.lastTrack': 'a|one',
+    });
+
+    expect(await purgeLegacyLyricsData(local, session)).toBe(true);
+    expect(Object.keys(local.data).filter((k) => k.startsWith(CACHE_PREFIX))).toEqual([]);
+    expect(Object.keys(session.data).filter((k) => k.startsWith(CACHE_PREFIX))).toEqual([]);
+    expect(local.data[NEG_KEY]).toBeUndefined();
+    expect(session.data[NEG_KEY]).toBeUndefined();
+    // Settings, offsets and unrelated session state are preserved.
+    expect(local.data[SETTINGS_KEY]).toEqual({ theme: 'neon' });
+    expect(local.data[`${OFFSET_PREFIX}a|one`]).toBe(80);
+    expect(session.data['lvx.v2.lastTrack']).toBe('a|one');
+    expect(local.data[SOURCE_MIGRATION_KEY]).toBe(true);
+
+    // Second run is a no-op: new caches created after the upgrade are kept.
+    local.data[CACHE_PREFIX + 'fresh|song'] = { rawSynced: '[00:03.00]new' };
+    expect(await purgeLegacyLyricsData(local, session)).toBe(false);
+    expect(local.data[CACHE_PREFIX + 'fresh|song']).toBeDefined();
+  });
+
+  it('marks the migration complete even when there is nothing to purge', async () => {
+    const local = memoryArea();
+    const session = memoryArea();
+    expect(await purgeLegacyLyricsData(local, session)).toBe(true);
+    expect(local.data[SOURCE_MIGRATION_KEY]).toBe(true);
+    expect(await purgeLegacyLyricsData(local, session)).toBe(false);
   });
 });
 
@@ -183,7 +253,7 @@ describe('migrateV1', () => {
     expect(migrated).toBe(true);
     expect(area.data[MIGRATED_KEY]).toBe(true);
     expect(await getSettings(area)).toMatchObject({
-      theme: 'samay', // unknown v1 theme falls back to the v2 default
+      theme: 'kinetic', // unknown v1 theme falls back to the v2 default
       fontSizeScale: 1.2,
       seeThrough: true,
     });

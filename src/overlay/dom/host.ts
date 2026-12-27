@@ -1,3 +1,4 @@
+import { DEFAULT_THEME } from '../../core/themes';
 import { installStyles } from './sheet';
 
 export interface OverlayShell {
@@ -18,6 +19,9 @@ export interface OverlayShell {
  * Everything interactive lives inside the shadow root; the host itself is click-through.
  */
 export function createOverlayShell(css: string): OverlayShell {
+  // Drop any orphaned host left by a previous script instance so a document never has two.
+  for (const stale of Array.from(document.querySelectorAll('#lvx-host'))) stale.remove();
+
   const host = document.createElement('div');
   host.id = 'lvx-host';
   host.style.cssText = [
@@ -37,8 +41,8 @@ export function createOverlayShell(css: string): OverlayShell {
 
   const root = document.createElement('div');
   root.className = 'lvx-root';
-  root.setAttribute('data-theme', 'samay');
-  root.setAttribute('data-renderer', 'stage');
+  root.setAttribute('data-theme', DEFAULT_THEME);
+  root.setAttribute('data-renderer', 'kinetic');
   root.setAttribute('data-see-through', 'false');
   root.setAttribute('data-reduced-motion', 'false');
 

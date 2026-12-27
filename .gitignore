@@ -1,7 +1,11 @@
 node_modules
 dist
 artifacts
+site
+.keys
+*.pem
 *.zip
+*.crx
 test-results
 playwright-report
 .DS_Store

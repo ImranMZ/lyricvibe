@@ -1,4 +1,5 @@
 import type { LyricLine } from '../../core/lyrics/model';
+import { detectDir } from '../../core/lyrics/script';
 import type { SyncSnapshot } from '../../core/sync/engine';
 import type { ThemeDef } from '../themes/tokens';
 import { animateSafe, entranceFrames, exitFrames } from '../themes/motion';
@@ -200,10 +201,12 @@ export class StageRenderer {
 
     const tokens = this.theme.tokens;
     const family = tokens['--lvx-font'] ?? 'sans-serif';
+    const familyRtl = tokens['--lvx-font-rtl'] ?? family;
     const mainWeight = parseWeight(tokens['--lvx-font-weight'], 700);
     const textTransform = tokens['--lvx-text-transform'] ?? 'none';
     const letterSpacingEm = parseLetterSpacingEm(tokens['--lvx-letter-spacing']);
     const lineHeight = parseLineHeight(tokens['--lvx-line-height'], 1.14);
+    const lineHeightRtl = parseLineHeight(tokens['--lvx-line-height-rtl'], 1.9);
     const baseMax = clamp(w * 0.086, 34, 112) * this.fontScale * (this.theme.id === 'hype' ? 1.12 : 1);
     const compact = w < 760 || h < 520;
 
@@ -213,24 +216,32 @@ export class StageRenderer {
         continue;
       }
       layer.el.style.display = '';
+      const rtl = layer.dir === 'rtl';
+      const layerFamily = rtl ? familyRtl : family;
       let style: FitStyle;
       let maxFont: number;
       let maxRows: number;
-      let lh = lineHeight;
+      let lh = rtl ? lineHeightRtl : lineHeight;
       if (layer.kind === 'main') {
-        style = { fontFamily: family, fontWeight: mainWeight, textTransform, letterSpacingEm };
+        style = rtl
+          ? { fontFamily: layerFamily, fontWeight: 700, textTransform: 'none', letterSpacingEm: 0 }
+          : { fontFamily: layerFamily, fontWeight: mainWeight, textTransform, letterSpacingEm };
         maxFont = baseMax * (line.role === 'punch' ? 1.08 : 1);
         maxRows = compact ? Math.min(3, spec.mainRows) : spec.mainRows;
       } else if (layer.kind === 'support') {
-        style = { fontFamily: family, fontWeight: 600, textTransform: 'none', letterSpacingEm: -0.005 };
+        style = rtl
+          ? { fontFamily: layerFamily, fontWeight: 700, textTransform: 'none', letterSpacingEm: 0 }
+          : { fontFamily: layerFamily, fontWeight: 600, textTransform: 'none', letterSpacingEm: -0.005 };
         maxFont = baseMax * 0.56;
         maxRows = 3;
-        lh = 1.16;
+        lh = rtl ? lineHeightRtl : 1.16;
       } else {
-        style = { fontFamily: family, fontWeight: mainWeight, textTransform: 'uppercase', letterSpacingEm: 0.08 };
+        style = rtl
+          ? { fontFamily: layerFamily, fontWeight: 700, textTransform: 'none', letterSpacingEm: 0 }
+          : { fontFamily: layerFamily, fontWeight: mainWeight, textTransform: 'uppercase', letterSpacingEm: 0.08 };
         maxFont = baseMax * 0.5;
         maxRows = 2;
-        lh = 1.15;
+        lh = rtl ? lineHeightRtl : 1.15;
       }
       const words = layer.words.map((span) => span.textContent ?? '');
       const fit = fitText({
@@ -243,7 +254,7 @@ export class StageRenderer {
         maxRows,
         lineHeight: lh,
         gapEm: 0.24,
-        cachePrefix: `${this.theme.id}|${layer.kind}|${this.fontScale.toFixed(2)}|${w}x${h}`,
+        cachePrefix: `${this.theme.id}|${layer.kind}|${layer.dir}|${this.fontScale.toFixed(2)}|${w}x${h}`,
       });
       layer.el.style.fontSize = `${fit.fontSizePx}px`;
     }
@@ -269,6 +280,7 @@ export class StageRenderer {
     node.exiting = false;
     const layout = VALID_LAYOUTS.has(line.layoutHint) ? line.layoutHint : 'center';
     node.el.className = `lvx-moment lvx-layout-${layout} is-active`;
+    node.el.dir = detectDir(line.text);
     node.el.setAttribute('data-line', String(index));
     node.el.setAttribute('data-karaoke', this.theme.motion.karaoke);
     node.el.style.setProperty('--lvx-wipe', '0');
@@ -366,7 +378,12 @@ export class StageRenderer {
     if (targetIdx !== this.lastLineIndex) {
       const prevIdx = this.lastLineIndex;
       const sequential = prevIdx >= 0 && targetIdx === prevIdx + 1;
-      const snap = snapRequested || (prevIdx >= 0 && !sequential);
+      const elapsedMs = Math.max(0, snapshot.lyricTimeMs - line.startMs);
+      // First line entered well after its timestamp (overlay switched on mid-song), a non-sequential
+      // jump, or a sequential line that is already well underway: show the final state immediately.
+      const lateFirst = prevIdx < 0 && (targetIdx > 0 || elapsedMs > 120);
+      const lateSequential = sequential && elapsedMs > 700;
+      const snap = snapRequested || (prevIdx >= 0 && !sequential) || lateFirst || lateSequential;
       if (snap) {
         this.clearInstant();
       } else if (this.active) {
@@ -375,8 +392,7 @@ export class StageRenderer {
       }
       this.lastLineIndex = targetIdx;
       if (snapshot.lineVisible) {
-        const elapsedMs = Math.max(0, snapshot.lyricTimeMs - line.startMs);
-        this.enterLine(line, targetIdx, snapshot, { snap: snap && !snapRequested ? true : snap, elapsedMs });
+        this.enterLine(line, targetIdx, snapshot, { snap, elapsedMs });
       }
       return;
     }

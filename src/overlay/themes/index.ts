@@ -2,6 +2,7 @@ import type { ThemeId } from '../../core/themes';
 import { THEME_LIST, THEMES, type ThemeDef } from './tokens';
 import { STAGE_CSS } from './stage.css';
 import { FLOW_CSS } from './flow.css';
+import { KINETIC_CSS } from './kinetic.css';
 import { HUD_CSS } from './hud.css';
 
 export { THEMES, THEME_LIST };
@@ -14,10 +15,12 @@ const FONT_FACES: Array<{ family: string; file: string; weight: string }> = [
   { family: 'lvx-unbounded', file: 'unbounded.woff2', weight: '200 900' },
   { family: 'lvx-orbitron', file: 'orbitron.woff2', weight: '400 900' },
   { family: 'lvx-playfair', file: 'playfair-display.woff2', weight: '400 900' },
+  // RTL script fallback (Urdu/Arabic/Persian): Noto Nastaliq Urdu, weight 700, bundled locally.
+  { family: 'lvx-nastaliq', file: 'noto-nastaliq-urdu.woff2', weight: '700' },
 ];
 
 export function getTheme(id: string): ThemeDef {
-  return (THEMES as Record<string, ThemeDef | undefined>)[id] ?? THEMES.samay;
+  return (THEMES as Record<string, ThemeDef | undefined>)[id] ?? THEMES[THEME_LIST[0].id];
 }
 
 export function themeKeys(): ThemeId[] {
@@ -38,8 +41,11 @@ export async function preloadThemeFonts(theme: ThemeDef): Promise<void> {
     const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
     if (!fonts || typeof fonts.load !== 'function') return;
     const family = /'([^']+)'/.exec(theme.tokens['--lvx-font'] ?? '')?.[1];
-    if (!family || !family.startsWith('lvx-')) return;
-    await fonts.load(`700 48px '${family}'`, 'LyricVibe');
+    const rtlFamily = /'([^']+)'/.exec(theme.tokens['--lvx-font-rtl'] ?? '')?.[1];
+    const loads: Promise<unknown>[] = [];
+    if (family && family.startsWith('lvx-')) loads.push(fonts.load(`700 48px '${family}'`, 'Kinetic Lyrics'));
+    if (rtlFamily && rtlFamily.startsWith('lvx-')) loads.push(fonts.load(`700 48px '${rtlFamily}'`, 'Kinetic Lyrics'));
+    await Promise.all(loads);
     await fonts.ready;
   } catch {
     // fonts.load failures only affect measurement precision
@@ -47,5 +53,5 @@ export async function preloadThemeFonts(theme: ThemeDef): Promise<void> {
 }
 
 export function buildOverlayCss(): string {
-  return [fontFaceCss(), STAGE_CSS, FLOW_CSS, HUD_CSS].join('\n');
+  return [fontFaceCss(), STAGE_CSS, FLOW_CSS, KINETIC_CSS, HUD_CSS].join('\n');
 }

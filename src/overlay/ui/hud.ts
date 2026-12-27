@@ -25,7 +25,7 @@ export class Hud {
     this.el = document.createElement('div');
     this.el.className = 'lvx-hud';
     this.el.setAttribute('role', 'toolbar');
-    this.el.setAttribute('aria-label', 'LyricVibe controls');
+    this.el.setAttribute('aria-label', 'Kinetic Lyrics controls');
 
     const inner = document.createElement('div');
     inner.className = 'lvx-hud-inner';
@@ -35,7 +35,7 @@ export class Hud {
     const dot = document.createElement('span');
     dot.className = 'lvx-brand-dot';
     dot.setAttribute('aria-hidden', 'true');
-    brand.append(dot, document.createTextNode('LyricVibe'));
+    brand.append(dot, document.createTextNode('Kinetic Lyrics'));
 
     this.statusEl = document.createElement('span');
     this.statusEl.className = 'lvx-status';
@@ -56,7 +56,7 @@ export class Hud {
     this.themeBtn = this.makeButton('theme', 'Samay', 'Change theme ( T / Shift+T )', 'lvx-btn lvx-btn-theme');
     actions.appendChild(this.themeBtn);
     actions.appendChild(this.makeButton('help', '?', 'Keyboard shortcuts ( ? or H )', 'lvx-btn'));
-    actions.appendChild(this.makeButton('close', '×', 'Hide LyricVibe', 'lvx-btn lvx-btn-close'));
+    actions.appendChild(this.makeButton('close', '×', 'Hide Kinetic Lyrics', 'lvx-btn lvx-btn-close'));
 
     inner.append(brand, this.statusEl, actions);
     this.el.appendChild(inner);

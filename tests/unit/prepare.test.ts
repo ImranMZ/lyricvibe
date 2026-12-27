@@ -151,14 +151,39 @@ describe('prepareLyrics - synced documents', () => {
     expect(lines[4].endMs).toBe(17_000 + 4500);
   });
 
-  it('clears each line at 92% of its span (min 1.5 s) only if at least 200 ms remains', () => {
+  it('clears a line 500 ms after its final word finishes, never past the next line', () => {
     const lines = prepareLyrics(parsed);
-    expect(lines[0].clearAtMs).toBe(2000 + Math.max(1500, Math.round(4000 * 0.92)));
+    // 5 words sing for 3110 ms; the line lingers 500 ms after the last word, then clears at 5610.
+    expect(lines[0].words[lines[0].words.length - 1].endMs).toBe(2000 + 3110);
+    expect(lines[0].clearAtMs).toBe(2000 + 3110 + 500);
+    expect(lines[0].clearAtMs).toBeLessThan(lines[0].endMs);
+
     const tight = prepareLyrics(parseLrc('[00:01.00]A\n[00:02.50]B'));
-    // span 1500 -> candidate 1000 + 1500 = 2500 leaves nothing before end
-    expect(tight[0].clearAtMs).toBe(2500);
+    // "A" sings for 530 ms (ends 1530), clears 500 ms later at 2030, before the next line at 2500.
+    expect(tight[0].clearAtMs).toBe(1000 + 530 + 500);
+
     const roomy = prepareLyrics(parseLrc('[00:01.00]A\n[00:09.00]B'));
-    expect(roomy[0].clearAtMs).toBe(1000 + Math.round(8000 * 0.92));
+    // Long gap: the line still clears shortly after it is sung instead of lingering for 8 s.
+    expect(roomy[0].clearAtMs).toBe(1000 + 530 + 500);
+    expect(roomy[0].clearAtMs).toBeLessThan(roomy[0].endMs);
+
+    // Without a following line the clear time is capped at the line's own end.
+    const single = prepareLyrics(parseLrc('[00:01.00]A'), { durationMs: 20_000 });
+    expect(single[0].endMs).toBe(20_000);
+    expect(single[0].clearAtMs).toBe(2030);
+  });
+
+  it('keeps explicit (YRC) word durations when computing the clear time', () => {
+    const yrc = parseLrc(
+      '[1000,2000](1000,400,0)Hello (1500,600,0)world\n[4000,1000](4000,500,0)Next (4600,300,0)line',
+    );
+    const lines = prepareLyrics(yrc);
+    expect(lines[0].hasExplicitWordTiming).toBe(true);
+    expect(lines[0].words).toEqual([
+      { text: 'Hello', startMs: 1000, endMs: 1400 },
+      { text: 'world', startMs: 1500, endMs: 2100 },
+    ]);
+    expect(lines[0].clearAtMs).toBe(2100 + 500);
   });
 
   it('applies layout cycles and enhanced word timing metadata', () => {

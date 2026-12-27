@@ -33,6 +33,106 @@ describe('joinWordTexts', () => {
     expect(joinWordTexts(['', 'a', '', 'b'])).toBe('a b');
     expect(joinWordTexts([])).toBe('');
   });
+
+  it('glues Urdu/Arabic words with spaces instead of running them together', () => {
+    expect(joinWordTexts(['\u062f\u0644', '\u06a9\u06cc', '\u0628\u0627\u062a'])).toBe(
+      '\u062f\u0644 \u06a9\u06cc \u0628\u0627\u062a',
+    );
+    expect(joinWordTexts(['\u0645\u0631\u062d\u0628\u0627', '\u0628\u0627\u0644\u0639\u0627\u0644\u0645'])).toBe(
+      '\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645',
+    );
+  });
+
+  it('attaches Arabic/Urdu punctuation without spaces', () => {
+    expect(joinWordTexts(['\u062f\u0644', '\u060c', '\u06a9\u06cc', '\u0628\u0627\u062a'])).toBe(
+      '\u062f\u0644\u060c \u06a9\u06cc \u0628\u0627\u062a',
+    );
+    expect(joinWordTexts(['\u06a9\u06cc\u0627', '\u061f'])).toBe('\u06a9\u06cc\u0627\u061f');
+    expect(joinWordTexts(['\u0628\u0627\u062a', '\u06d4'])).toBe('\u0628\u0627\u062a\u06d4');
+  });
+
+  it('separates Cyrillic and mixed-script tokens with spaces', () => {
+    expect(joinWordTexts(['\u041f\u0440\u0438\u0432\u0435\u0442', '\u043c\u0438\u0440'])).toBe(
+      '\u041f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440',
+    );
+    expect(joinWordTexts(['Hello', '\u062f\u0646\u06cc\u0627'])).toBe('Hello \u062f\u0646\u06cc\u0627');
+  });
+});
+
+describe('parseLrc - NetEase YRC word timing', () => {
+  it('parses YRC line headers and per-word timestamps with durations', () => {
+    const parsed = parseLrc(
+      '[1000,2000](1000,400,0)Hello (1500,500,0)world\n[4500,1500](4500,600,0)Second (5200,700,0)line',
+    );
+    expect(parsed.synced).toBe(true);
+    expect(parsed.hasWordTiming).toBe(true);
+    expect(parsed.lines.map((l) => [l.startMs, l.text])).toEqual([
+      [1000, 'Hello world'],
+      [4500, 'Second line'],
+    ]);
+    expect(parsed.lines[0].words).toEqual([
+      { text: 'Hello', timeMs: 1000, durationMs: 400 },
+      { text: 'world', timeMs: 1500, durationMs: 500 },
+    ]);
+    expect(parsed.lines[1].words).toEqual([
+      { text: 'Second', timeMs: 4500, durationMs: 600 },
+      { text: 'line', timeMs: 5200, durationMs: 700 },
+    ]);
+  });
+
+  it('joins Urdu YRC words with spaces and keeps RTL text intact', () => {
+    const parsed = parseLrc('[1000,1000](1000,300,0)\u062f\u0644 (1400,300,0)\u06a9\u06cc (1800,200,0)\u0628\u0627\u062a');
+    const line = parsed.lines[0];
+    expect(line.text).toBe('\u062f\u0644 \u06a9\u06cc \u0628\u0627\u062a');
+    expect(line.words?.map((w) => [w.text, w.timeMs, w.durationMs])).toEqual([
+      ['\u062f\u0644', 1000, 300],
+      ['\u06a9\u06cc', 1400, 300],
+      ['\u0628\u0627\u062a', 1800, 200],
+    ]);
+  });
+
+  it('emits leading untagged YRC text as a word anchored to the line start', () => {
+    const parsed = parseLrc('[1000,1000]Oh (1200,200,0)baby');
+    expect(parsed.lines[0].text).toBe('Oh baby');
+    expect(parsed.lines[0].words).toEqual([
+      { text: 'Oh', timeMs: 1000 },
+      { text: 'baby', timeMs: 1200, durationMs: 200 },
+    ]);
+  });
+
+  it('applies [offset] to YRC line and word timestamps', () => {
+    const parsed = parseLrc('[offset:100]\n[1000,500](1000,200,0)One (1200,300,0)two');
+    expect(parsed.offsetMs).toBe(100);
+    expect(parsed.lines[0].startMs).toBe(900);
+    expect(parsed.lines[0].words).toEqual([
+      { text: 'One', timeMs: 900, durationMs: 200 },
+      { text: 'two', timeMs: 1100, durationMs: 300 },
+    ]);
+  });
+
+  it('treats a wordless YRC line as a plain line-timed lyric (no word timing flag)', () => {
+    const parsed = parseLrc('[1000,500]Just text\n[3000,500](3000,200,0)Real (3250,200,0)words');
+    expect(parsed.synced).toBe(true);
+    expect(parsed.lines[0]).toMatchObject({ startMs: 1000, text: 'Just text' });
+    expect(parsed.lines[0].words).toBeUndefined();
+    expect(parsed.lines[1].words).toHaveLength(2);
+    expect(parsed.hasWordTiming).toBe(true);
+  });
+
+  it('omits zero-duration word timings safely', () => {
+    const parsed = parseLrc('[1000,500](1000,0,0)One (1200,0,0)two');
+    expect(parsed.lines[0].words).toEqual([
+      { text: 'One', timeMs: 1000 },
+      { text: 'two', timeMs: 1200 },
+    ]);
+  });
+
+  it('leaves YRC-shaped lines without numeric word tags as plain text', () => {
+    const parsed = parseLrc('[1000,2000]Hello world');
+    expect(parsed.synced).toBe(true);
+    expect(parsed.hasWordTiming).toBe(false);
+    expect(parsed.lines).toEqual([{ startMs: 1000, text: 'Hello world' }]);
+  });
 });
 
 describe('parseLrc - standard and offset files', () => {

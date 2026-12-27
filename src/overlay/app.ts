@@ -3,7 +3,7 @@ import { parseLrc } from '../core/lyrics/lrc';
 import { prepareLyrics } from '../core/lyrics/prepare';
 import { buildSnapshot, type SyncSnapshot } from '../core/sync/engine';
 import { ClockManager } from '../core/sync/clockManager';
-import { computeLeadMs, effectiveOffsetMs } from '../core/sync/lead';
+import { effectiveOffsetMs } from '../core/sync/lead';
 import { detectPlatform, platformDebounceMs, type Platform } from '../core/platform';
 import { nextThemeId } from '../core/themes';
 import {
@@ -35,6 +35,7 @@ import { subscribeBridgeSamples, toPositionSample, type BridgeMessage } from './
 import { createDetector, type BridgeMetadata, type TrackDetector } from './detect';
 import { StageRenderer } from './render/StageRenderer';
 import { FlowRenderer } from './render/FlowRenderer';
+import { KineticRenderer } from './render/KineticRenderer';
 import { invalidateFitCache } from './render/fit';
 import { Hud } from './ui/hud';
 import { ShortcutsPanel } from './ui/shortcutsPanel';
@@ -50,7 +51,7 @@ const FONT_SCALE_MIN = 0.6;
 const FONT_SCALE_MAX = 1.6;
 const LAYOUT_STORAGE = 'lvxTest=1';
 
-type AnyRenderer = StageRenderer | FlowRenderer;
+type AnyRenderer = StageRenderer | FlowRenderer | KineticRenderer;
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
@@ -67,7 +68,7 @@ export class OverlayApp {
   private readonly unsubs: Array<() => void> = [];
 
   private settings: Settings = sanitizeSettings(undefined);
-  private theme: ThemeDef = getTheme('samay');
+  private theme: ThemeDef = getTheme('kinetic');
   private reducedMotion = false;
   private renderer: AnyRenderer | null = null;
 
@@ -87,7 +88,6 @@ export class OverlayApp {
   private payload: LyricsPayload | null = null;
   private rawLyricText = '';
   private lines: LyricLine[] = [];
-  private leadMs = 0;
   private offsetMs = 0;
   private preparedDurationMs = 0;
   private plainMode = false;
@@ -107,6 +107,11 @@ export class OverlayApp {
     this.shell = shell;
     this.platform = platform ?? detectPlatform(typeof location !== 'undefined' ? location.href : '');
     this.clock = new ClockManager({ platform: this.platform });
+  }
+
+  /** False once destroy() has run (overlay hidden by the user or stopped by the background). */
+  isAlive(): boolean {
+    return !this.disposed;
   }
 
   async start(): Promise<void> {
@@ -205,7 +210,8 @@ export class OverlayApp {
       reducedMotion: this.reducedMotion,
       fontScale: this.settings.fontSizeScale,
     };
-    this.renderer = kind === 'flow' ? new FlowRenderer(opts) : new StageRenderer(opts);
+    this.renderer =
+      kind === 'flow' ? new FlowRenderer(opts) : kind === 'kinetic' ? new KineticRenderer(opts) : new StageRenderer(opts);
   }
 
   private setupKeyboard(): void {
@@ -270,6 +276,7 @@ export class OverlayApp {
     const hudChanged = prev.hudAutoHideMs !== next.hudAutoHideMs;
     const previewChanged = prev.showPreview !== next.showPreview;
     const progressChanged = prev.showProgressBar !== next.showProgressBar;
+    const offsetChanged = prev.defaultOffsetMs !== next.defaultOffsetMs;
     this.settings = next;
     if (fromLocal) {
       // local optimistic apply; the storage change event will arrive later and be a no-op
@@ -281,7 +288,8 @@ export class OverlayApp {
       !seeChanged &&
       !hudChanged &&
       !previewChanged &&
-      !progressChanged
+      !progressChanged &&
+      !offsetChanged
     ) {
       return;
     }
@@ -311,7 +319,7 @@ export class OverlayApp {
         // applyThemeChange already synchronously re-rendered a new renderer; still update surfaces.
         if (this.lastSnapshot) this.updatePreview(this.lastSnapshot);
         if (progressChanged) this.updateProgress();
-      } else if (previewChanged || progressChanged) {
+      } else if (offsetChanged || previewChanged || progressChanged) {
         this.requestRender();
       }
     }
@@ -588,7 +596,6 @@ export class OverlayApp {
     this.payload = null;
     this.rawLyricText = '';
     this.lines = [];
-    this.leadMs = 0;
     this.preparedDurationMs = 0;
     this.plainMode = false;
     this.lastSnapshot = null;
@@ -641,8 +648,11 @@ export class OverlayApp {
       synced ? `Synced · ${provider}` : `Plain fallback · ${provider}`,
       synced ? 'synced' : 'info',
     );
-    this.requestRender();
+    // Start the continuous loop before scheduling the initial frame: when playback is paused,
+    // startLoop() stops any running loop, so requesting the render afterwards keeps the one-shot
+    // frame that paints lyrics which arrived while the track is not playing.
     this.startLoop();
+    this.requestRender();
   }
 
   private prepareCurrent(): void {
@@ -654,7 +664,6 @@ export class OverlayApp {
       layoutCycles: this.theme.layoutCycle,
       durationMs: duration,
     });
-    this.leadMs = computeLeadMs(this.lines, this.theme.leadBiasMs ?? 0);
   }
 
   private maybeReprepareForDuration(): void {
@@ -711,7 +720,7 @@ export class OverlayApp {
     if (!this.payload || this.lines.length === 0) return null;
     const positionMs = this.clock.positionMs();
     const durationMs = this.clock.durationMs() || this.payload.track.durationMs || 0;
-    const offsetMs = effectiveOffsetMs(this.leadMs, this.offsetMs);
+    const offsetMs = effectiveOffsetMs(this.settings.defaultOffsetMs, this.offsetMs);
     return buildSnapshot(this.lines, positionMs, {
       offsetMs,
       durationMs,

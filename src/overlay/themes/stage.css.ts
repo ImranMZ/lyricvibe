@@ -151,6 +151,27 @@ export const STAGE_CSS = `
   text-shadow: 0 2px 14px rgba(0,0,0,.6);
 }
 
+/* RTL scripts (Urdu, Arabic, Persian, Hebrew …): Nastaliq-style tall line boxes without artificial
+   tracking or uppercasing. Every layer carries its own detected direction. */
+.lvx-layer[dir="rtl"],
+.lvx-layer[dir="rtl"] .lvx-word {
+  font-family: var(--lvx-font-rtl);
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
+  line-height: var(--lvx-line-height-rtl);
+  font-style: normal;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+.lvx-layer[dir="rtl"] .lvx-word-row {
+  column-gap: 0.16em;
+  row-gap: 0.04em;
+}
+.lvx-layer[dir="rtl"] .lvx-word {
+  will-change: transform, opacity;
+}
+
 .lvx-word {
   display: inline-block;
   will-change: transform, opacity;
@@ -183,8 +204,7 @@ export const STAGE_CSS = `
 
 .lvx-wipe-bar {
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   bottom: calc(-1 * var(--lvx-layer-gap) * 0.55);
   height: 3px;
   border-radius: 999px;
@@ -193,6 +213,11 @@ export const STAGE_CSS = `
   transform: scaleX(var(--lvx-wipe, 0));
   opacity: .9;
   pointer-events: none;
+}
+.lvx-moment[dir="rtl"] .lvx-wipe-bar,
+.lvx-flow-slot[dir="rtl"] .lvx-wipe-bar {
+  transform-origin: right center;
+  background: linear-gradient(270deg, var(--lvx-accent2), var(--lvx-accent));
 }
 .lvx-moment[data-karaoke="underline"] .lvx-wipe-bar { opacity: .95; height: 3px; }
 .lvx-moment[data-karaoke="glow"] .lvx-wipe-bar {
@@ -207,55 +232,56 @@ export const STAGE_CSS = `
 }
 .lvx-moment:not(.is-active) .lvx-wipe-bar { opacity: 0; }
 
-/* Layout classes */
+/* Layout classes (logical properties so every layout mirrors automatically for RTL lyrics) */
 .lvx-layout-center {
   --lvx-align: center;
-  left: 50%;
+  inset-inline-start: 50%;
   top: 48%;
   transform: translate(-50%, -50%);
   max-width: 86vw;
 }
 .lvx-layout-lower {
   --lvx-align: center;
-  left: 50%;
+  inset-inline-start: 50%;
   bottom: 11vh;
   transform: translateX(-50%);
   max-width: 86vw;
 }
 .lvx-layout-upper-left {
-  --lvx-align: left;
-  left: 5.5vw;
+  --lvx-align: start;
+  inset-inline-start: 5.5vw;
   top: 11vh;
   max-width: 70vw;
 }
 .lvx-layout-lower-right {
-  --lvx-align: right;
-  right: 5.5vw;
+  --lvx-align: end;
+  inset-inline-end: 5.5vw;
   bottom: 15vh;
   max-width: 72vw;
 }
 .lvx-layout-stack {
-  --lvx-align: left;
-  left: 6vw;
+  --lvx-align: start;
+  inset-inline-start: 6vw;
   top: 50%;
   transform: translateY(-50%);
   max-width: 66vw;
-  border-left: 3px solid var(--lvx-accent);
-  padding-left: 1.2vw;
+  border-inline-start: 3px solid var(--lvx-accent);
+  padding-inline-start: 1.2vw;
 }
 .lvx-layout-corner {
-  --lvx-align: right;
-  right: 6vw;
+  --lvx-align: end;
+  inset-inline-end: 6vw;
   top: 12vh;
   max-width: 60vw;
 }
 .lvx-layout-right {
-  --lvx-align: right;
-  right: 5.5vw;
+  --lvx-align: end;
+  inset-inline-end: 5.5vw;
   top: 50%;
   transform: translateY(-50%);
   max-width: 68vw;
 }
+
 
 /* Theme-specific finishing touches (all static / compositor friendly) */
 .lvx-root[data-theme="neon"] .lvx-word.is-active {
@@ -278,6 +304,16 @@ export const STAGE_CSS = `
 .lvx-root[data-theme="aurora"] .lvx-word.is-active,
 .lvx-root[data-theme="aurora"] .lvx-word.is-done { color: inherit; }
 .lvx-root[data-theme="aurora"] .lvx-moment-inner { text-shadow: var(--lvx-glow); }
+/* RTL scripts always win over the theme tracking / uppercase / italic touches above. */
+.lvx-root .lvx-layer[dir="rtl"],
+.lvx-root .lvx-layer[dir="rtl"] .lvx-word {
+  font-family: var(--lvx-font-rtl);
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
+  line-height: var(--lvx-line-height-rtl);
+  font-style: normal;
+}
 
 /* ----- Error cards ----- */
 .lvx-errors {
@@ -391,6 +427,14 @@ export const STAGE_CSS = `
   opacity: .82;
   box-shadow: 0 8px 24px rgba(0,0,0,.3);
   z-index: 10;
+}
+.lvx-preview[dir="rtl"] {
+  font-family: var(--lvx-font-rtl);
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  line-height: 1.7;
+  padding-block: 3px;
 }
 .lvx-root[data-renderer="flow"] .lvx-preview { display: none; }
 
@@ -525,8 +569,7 @@ export const STAGE_CSS = `
   .lvx-layout-center, .lvx-layout-lower { max-width: 90vw; }
   .lvx-layout-upper-left, .lvx-layout-lower-right, .lvx-layout-stack, .lvx-layout-corner, .lvx-layout-right {
     max-width: 86vw;
-    left: 4vw;
-    right: 4vw;
+    inset-inline: 4vw;
   }
   .lvx-layout-lower { bottom: 9vh; }
   .lvx-preview { max-width: 88vw; bottom: 3.2vh; padding: 6px 14px; }

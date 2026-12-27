@@ -1,4 +1,5 @@
 import type { LayerSpec, LyricLine, WordToken } from '../../core/lyrics/model';
+import { detectDir, type TextDir } from '../../core/lyrics/script';
 
 export interface LayerDom {
   kind: LayerSpec['kind'];
@@ -8,6 +9,8 @@ export interface LayerDom {
   words: HTMLSpanElement[];
   /** Plain text for fit measurement (tokens joined with typographic spacing). */
   text: string;
+  /** Resolved text direction for this layer (RTL for Urdu/Arabic/Hebrew etc.). */
+  dir: TextDir;
 }
 
 export interface LineDom {
@@ -15,10 +18,13 @@ export interface LineDom {
   /** Word spans indexed by line.words index. */
   words: HTMLSpanElement[];
   latestWordState: string[];
+  /** Resolved text direction for the whole line. */
+  dir: TextDir;
 }
 
 const CJK_EDGE = /[\u1100-\u11FF\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/;
-const ATTACH_PUNCT = /^[,.;:!?%)\]}\u2019\u201D\u3001\u3002\uFF0C\uFF01\uFF1F]/;
+// Includes Arabic comma/semicolon/question mark and Urdu full stop so RTL punctuation stays glued.
+const ATTACH_PUNCT = /^[,.;:!?%)\]}\u2019\u201D\u060C\u061B\u061F\u06D4\u3001\u3002\uFF0C\uFF01\uFF1F]/;
 
 export function joinDisplayWords(tokens: string[]): string {
   let out = '';
@@ -56,11 +62,15 @@ function makeWordSpan(text: string): HTMLSpanElement {
 /**
  * Populate a container with the layer -> word-row -> word-span structure for one lyric line.
  * The returned `LineDom` lets renderers flip word classes and reuse spans without re-querying.
+ * Direction is detected from the line text and applied to the container and every layer, so flex
+ * rows flow right-to-left for RTL scripts and layout CSS can mirror via `[dir="rtl"]`.
  */
 export function fillLine(container: HTMLElement, line: LyricLine): LineDom {
   container.replaceChildren();
   const layerDoms: LayerDom[] = [];
   const words: HTMLSpanElement[] = new Array(Math.max(0, line.words.length));
+  const lineDir = detectDir(line.text || line.words.map((w) => w.text).join(' '));
+  container.dir = lineDir;
 
   const specs: LayerSpec[] =
     line.layers && line.layers.length > 0
@@ -70,6 +80,9 @@ export function fillLine(container: HTMLElement, line: LyricLine): LineDom {
   for (const spec of specs) {
     const el = document.createElement('div');
     el.className = `lvx-layer lvx-layer-${spec.kind}`;
+    const tokens = layerTokens(line, spec);
+    const layerDir = tokens.length > 0 ? detectDir(tokens.join(' ')) : lineDir;
+    el.dir = layerDir;
     const row = document.createElement('div');
     row.className = 'lvx-word-row';
     const layerWords: HTMLSpanElement[] = [];
@@ -99,11 +112,12 @@ export function fillLine(container: HTMLElement, line: LyricLine): LineDom {
       el,
       row,
       words: layerWords,
-      text: joinDisplayWords(layerTokens(line, spec)),
+      text: joinDisplayWords(tokens),
+      dir: layerDir,
     });
   }
 
-  return { layers: layerDoms, words, latestWordState: [] };
+  return { layers: layerDoms, words, latestWordState: [], dir: lineDir };
 }
 
 const WORD_STATE_CLASSES = ['is-upcoming', 'is-active', 'is-done'] as const;

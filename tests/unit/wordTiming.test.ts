@@ -66,28 +66,64 @@ describe('tokenizeWords', () => {
 });
 
 describe('buildWordTimings - distributed timings', () => {
-  it('spreads tokens monotonically across the line', () => {
+  it('spreads tokens monotonically across the natural singing length, not the whole gap', () => {
     const words = buildWordTimings({ text: 'Hello there, my old friend', startMs: 1000, endMs: 5000 });
     expect(words.map((w) => w.text)).toEqual(['Hello', 'there,', 'my', 'old', 'friend']);
     expect(words[0].startMs).toBe(1000);
-    expect(words[words.length - 1].endMs).toBe(5000);
+    // Estimated singing: Hello(760) + there(530, silent trailing e) + my(530) + old(530) +
+    // friend(530) = 2880 ms.
+    expect(words[words.length - 1].endMs).toBe(1000 + 760 + 530 + 530 + 530 + 530);
+    expect(words[words.length - 1].endMs).toBeLessThan(5000);
     for (let i = 0; i < words.length; i++) {
       expect(words[i].startMs).toBeGreaterThanOrEqual(1000);
       expect(words[i].endMs).toBeLessThanOrEqual(5000);
-      expect(words[i].endMs).toBeGreaterThanOrEqual(words[i].startMs);
+      expect(words[i].endMs).toBeGreaterThan(words[i].startMs);
       if (i > 0) {
-        expect(words[i].startMs).toBeGreaterThanOrEqual(words[i - 1].startMs);
+        expect(words[i].startMs).toBeGreaterThan(words[i - 1].startMs);
         expect(words[i - 1].endMs).toBe(words[i].startMs);
       }
     }
   });
 
-  it('gives punctuation-ended tokens and longer words more time', () => {
+  it('does not stretch words across long instrumental gaps between lines', () => {
+    // 20 s gap: a 4-word line still sings for roughly its natural ~2.1 s, leaving the rest silent.
+    const words = buildWordTimings({ text: 'aa bb cc dd', startMs: 0, endMs: 20_000 });
+    const sung = words[words.length - 1].endMs - words[0].startMs;
+    // Each 1-syllable word is 300 + 230 = 530 ms.
+    expect(sung).toBe(4 * 530);
+    expect(words[words.length - 1].endMs).toBe(sung);
+    for (const w of words) expect(w.endMs).toBeLessThanOrEqual(20_000);
+  });
+
+  it('compresses into the available time when the next line starts early', () => {
+    const words = buildWordTimings({ text: 'beautiful wonderful morning sunshine', startMs: 0, endMs: 800 });
+    expect(words).toHaveLength(4);
+    expect(words[0].startMs).toBe(0);
+    expect(words[words.length - 1].endMs).toBe(800);
+    for (let i = 1; i < words.length; i++) {
+      expect(words[i].startMs).toBeGreaterThanOrEqual(words[i - 1].startMs);
+      expect(words[i - 1].endMs).toBe(words[i].startMs);
+    }
+  });
+
+  it('gives longer, multi-syllable words more time', () => {
     const plain = buildWordTimings({ text: 'aa bb cc dd', startMs: 0, endMs: 4000 });
-    const punct = buildWordTimings({ text: 'aa, bb cc dd', startMs: 0, endMs: 4000 });
+    const longer = buildWordTimings({ text: 'beautiful bb cc dd', startMs: 0, endMs: 4000 });
     const plainDur = plain[0].endMs - plain[0].startMs;
-    const punctDur = punct[0].endMs - punct[0].startMs;
-    expect(punctDur).toBeGreaterThan(plainDur);
+    const longDur = longer[0].endMs - longer[0].startMs;
+    expect(longDur).toBeGreaterThan(plainDur);
+    expect(longDur).toBe(300 + 3 * 230);
+  });
+
+  it('handles a zero-length line without NaN or out-of-range timings', () => {
+    const words = buildWordTimings({ text: 'one two', startMs: 500, endMs: 500 });
+    expect(words).toHaveLength(2);
+    expect(words[0].startMs).toBe(500);
+    expect(words[words.length - 1].endMs).toBe(500);
+    for (const w of words) {
+      expect(Number.isFinite(w.startMs)).toBe(true);
+      expect(Number.isFinite(w.endMs)).toBe(true);
+    }
   });
 
   it('handles very short lines without overflowing the line bounds', () => {
@@ -108,7 +144,88 @@ describe('buildWordTimings - distributed timings', () => {
   it('clamps negative start times', () => {
     const words = buildWordTimings({ text: 'hello world', startMs: -500, endMs: 2000 });
     expect(words[0].startMs).toBe(0);
-    expect(words[words.length - 1].endMs).toBe(2000);
+    // hello(760) + world(530) = 1290 ms natural singing, well inside the 2000 ms gap.
+    expect(words[words.length - 1].endMs).toBe(1290);
+    expect(words[words.length - 1].endMs).toBeLessThanOrEqual(2000);
+  });
+});
+
+describe('estimateSyllables - Arabic script', () => {
+  it('counts each written Arabic/Urdu letter once and ignores diacritics and tatweel', () => {
+    // Urdu "دل" (heart) = 2 letters
+    expect(estimateSyllables('\u062F\u0644')).toBe(2);
+    // Urdu "محبت" (love) = 4 letters
+    expect(estimateSyllables('\u0645\u062D\u0628\u062A')).toBe(4);
+    // With harakat and tatweel the count is unchanged.
+    expect(estimateSyllables('\u0645\u064E\u062D\u064E\u0628\u064E\u0651\u062A')).toBe(4);
+    expect(estimateSyllables('\u0645\u0640\u062D\u0628\u062A')).toBe(4);
+    // Arabic "سلام" = 4 letters
+    expect(estimateSyllables('\u0633\u0644\u0627\u0645')).toBe(4);
+  });
+});
+
+describe('buildWordTimings - YRC durationMs', () => {
+  it('uses the supplied word duration for the final word and preserves intra-line pauses', () => {
+    const words = buildWordTimings({
+      text: 'Hello world again',
+      startMs: 1000,
+      endMs: 8000,
+      explicit: [
+        { text: 'Hello', timeMs: 1000, durationMs: 400 },
+        { text: 'world', timeMs: 2000, durationMs: 500 },
+        { text: 'again', timeMs: 5000, durationMs: 700 },
+      ],
+    });
+    expect(words).toEqual([
+      { text: 'Hello', startMs: 1000, endMs: 1400 },
+      { text: 'world', startMs: 2000, endMs: 2500 },
+      { text: 'again', startMs: 5000, endMs: 5700 },
+    ]);
+  });
+
+  it('never lets an explicit duration overlap the next word or exceed the line end', () => {
+    const words = buildWordTimings({
+      text: 'a b c',
+      startMs: 1000,
+      endMs: 3000,
+      explicit: [
+        { text: 'a', timeMs: 1000, durationMs: 1500 },
+        { text: 'b', timeMs: 2000, durationMs: 1200 },
+        { text: 'c', timeMs: 2500, durationMs: 2000 },
+      ],
+    });
+    expect(words[0].endMs).toBe(2000);
+    expect(words[1].endMs).toBe(2500);
+    expect(words[2].endMs).toBe(3000);
+  });
+
+  it('estimates the last word end when no duration is supplied', () => {
+    const words = buildWordTimings({
+      text: 'Hello world',
+      startMs: 1000,
+      endMs: 8000,
+      explicit: [
+        { text: 'Hello', timeMs: 1000 },
+        { text: 'world', timeMs: 2000 },
+      ],
+    });
+    // world = 1 syllable -> 530 ms, not stretched to 8000.
+    expect(words[0].endMs).toBe(2000);
+    expect(words[1].endMs).toBe(2000 + 530);
+  });
+
+  it('skips a mixed explicit word with zero duration gracefully', () => {
+    const words = buildWordTimings({
+      text: 'a b',
+      startMs: 0,
+      endMs: 1000,
+      explicit: [
+        { text: 'a', timeMs: 0, durationMs: 0 },
+        { text: 'b', timeMs: 600, durationMs: 300 },
+      ],
+    });
+    expect(words[0].endMs).toBe(600);
+    expect(words[1].endMs).toBe(900);
   });
 });
 
@@ -127,7 +244,8 @@ describe('buildWordTimings - explicit enhanced-LRC words', () => {
     expect(words).toEqual([
       { text: 'Hello', startMs: 1000, endMs: 2500 },
       { text: 'world', startMs: 2500, endMs: 4200 },
-      { text: 'again', startMs: 4200, endMs: 5000 },
+      // again = 2 syllables -> 300 + 460 = 760 ms, so it ends at 4960 instead of stretching to 5000.
+      { text: 'again', startMs: 4200, endMs: 4960 },
     ]);
   });
 
@@ -143,7 +261,8 @@ describe('buildWordTimings - explicit enhanced-LRC words', () => {
       ],
     });
     expect(words.map((w) => w.startMs)).toEqual([3000, 3000, 4000]);
-    expect(words[2].endMs).toBe(5000);
+    // c = 1 syllable -> 530 ms estimated.
+    expect(words[2].endMs).toBe(4530);
   });
 
   it('filters empty explicit tokens and skips them when mapping timestamps', () => {

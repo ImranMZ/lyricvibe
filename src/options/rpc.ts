@@ -7,9 +7,9 @@ export async function rpc(req: PopupRequest): Promise<PopupResponse> {
     if (res && typeof res === 'object' && typeof (res as PopupResponse).ok === 'boolean') {
       return res as PopupResponse;
     }
-    return { ok: false, error: 'No response from the LyricVibe background worker.' };
+    return { ok: false, error: 'No response from the Kinetic Lyrics background worker.' };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Could not reach the LyricVibe background worker.' };
+    return { ok: false, error: err instanceof Error ? err.message : 'Could not reach the Kinetic Lyrics background worker.' };
   }
 }
 

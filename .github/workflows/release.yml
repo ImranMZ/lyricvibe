@@ -1,0 +1,164 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+# A release publishes the signed CRX/zip to a GitHub Release and the demo + update feed to
+# GitHub Pages. Keep the ephemeral signing key out of logs and never echo it.
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Test, build, sign and publish
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Resolve version metadata
+        id: meta
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $VERSION (expected v$VERSION)"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Build and run E2E suite
+        run: npm run test:e2e
+
+      - name: Upload E2E diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: |
+            test-results
+            playwright-report
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Verify signing key matches committed public key
+        env:
+          CRX_PRIVATE_KEY: ${{ secrets.CRX_PRIVATE_KEY }}
+        run: |
+          if [ -z "$CRX_PRIVATE_KEY" ]; then
+            echo "::error::Repository secret CRX_PRIVATE_KEY is not set (see docs/SELF_HOSTED.md)."
+            exit 1
+          fi
+          install -m 600 /dev/null "$RUNNER_TEMP/crx-key.pem"
+          printf '%s' "$CRX_PRIVATE_KEY" > "$RUNNER_TEMP/crx-key.pem"
+          echo "CRX_PRIVATE_KEY_PATH=$RUNNER_TEMP/crx-key.pem" >> "$GITHUB_ENV"
+          node scripts/keygen.mjs --check
+
+      - name: Build self-hosted extension
+        run: npm run build:selfhosted
+
+      - name: Validate self-hosted manifest
+        run: node scripts/check-selfhosted.mjs
+
+      - name: Package zip and sign CRX
+        run: |
+          npm run zip
+          npm run crx
+
+      - name: Assemble GitHub Pages site (demo + update feed + packages)
+        run: npm run site
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          CRX="artifacts/kinetic-lyrics-v${VERSION}.crx"
+          ZIP="artifacts/lyricvibe-v2-v${VERSION}.zip"
+          CRX_SHA="$(sha256sum "$CRX" | cut -d' ' -f1)"
+          ZIP_SHA="$(sha256sum "$ZIP" | cut -d' ' -f1)"
+          NOTES="$(cat <<EOF
+          Kinetic Lyrics v${VERSION} — self-hosted release.
+
+          - Live demo: https://imranmz.github.io/lyricvibe/
+          - Update feed: https://imranmz.github.io/lyricvibe/updates.xml
+          - Install and auto-update guide: https://github.com/ImranMZ/lyricvibe/blob/main/docs/SELF_HOSTED.md
+
+          Manual install: unzip \`lyricvibe-v2-v${VERSION}.zip\` and load it unpacked at chrome://extensions.
+          Policy-managed install / auto-update: use the signed CRX via ExtensionInstallForcelist.
+
+          | Asset | SHA-256 |
+          | --- | --- |
+          | kinetic-lyrics-v${VERSION}.crx | \`${CRX_SHA}\` |
+          | lyricvibe-v2-v${VERSION}.zip | \`${ZIP_SHA}\` |
+          EOF
+          )"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$CRX" "$ZIP" --clobber
+            gh release edit "$TAG" --title "Kinetic Lyrics v${VERSION}" --notes "$NOTES"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            gh release create "$TAG" "$CRX" "$ZIP" \
+              --title "Kinetic Lyrics v${VERSION}" \
+              --notes "$NOTES"
+          else
+            # Manual dispatch: create the tag at the commit that was built.
+            gh release create "$TAG" "$CRX" "$ZIP" \
+              --target "$GITHUB_SHA" \
+              --title "Kinetic Lyrics v${VERSION}" \
+              --notes "$NOTES"
+          fi
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/crx-key.pem"
+
+  deploy:
+    name: Deploy demo and update feed to GitHub Pages
+    needs: release
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

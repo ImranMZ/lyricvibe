@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(root, 'dist');
 const watch = process.argv.includes('--watch');
+const selfHosted = process.argv.includes('--selfhosted') || process.env.LVX_SELF_HOSTED === '1';
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+const UPDATE_URL = 'https://imranmz.github.io/lyricvibe/updates.xml';
 
 const common = {
   bundle: true,
@@ -36,21 +38,29 @@ const FONT_FILES = [
   ['@fontsource-variable/unbounded/files/unbounded-latin-wght-normal.woff2', 'unbounded.woff2'],
   ['@fontsource-variable/orbitron/files/orbitron-latin-wght-normal.woff2', 'orbitron.woff2'],
   ['@fontsource-variable/playfair-display/files/playfair-display-latin-wght-normal.woff2', 'playfair-display.woff2'],
+  ['@fontsource/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-700-normal.woff2', 'noto-nastaliq-urdu.woff2'],
 ];
 
+function extensionPublicKey() {
+  const pubPath = path.join(root, 'keys', 'extension-public-key.txt');
+  if (!existsSync(pubPath)) {
+    throw new Error('keys/extension-public-key.txt is missing — run `node scripts/keygen.mjs` first.');
+  }
+  return readFileSync(pubPath, 'utf8').trim();
+}
+
 function manifest() {
-  return {
+  const m = {
     manifest_version: 3,
-    name: 'LyricVibe',
-    short_name: 'LyricVibe',
+    name: 'Kinetic Lyrics',
+    short_name: 'Kinetic Lyrics',
     version: pkg.version,
+    homepage_url: 'https://imranmz.github.io/lyricvibe/',
     description:
       'Premium synced lyrics overlay for YouTube Music, Spotify Web, SoundCloud, YouTube and HTML5 media.',
     minimum_chrome_version: '116',
     permissions: ['activeTab', 'scripting', 'storage'],
     host_permissions: [
-      'https://lrclib.net/*',
-      'https://api.lyrics.ovh/*',
       'https://music.163.com/*',
       'https://music.youtube.com/*',
       'https://www.youtube.com/*',
@@ -60,7 +70,7 @@ function manifest() {
     background: { service_worker: 'background.js', type: 'module' },
     action: {
       default_popup: 'popup.html',
-      default_title: 'LyricVibe',
+      default_title: 'Kinetic Lyrics',
       default_icon: { 16: 'icons/icon16.png', 32: 'icons/icon32.png', 48: 'icons/icon48.png', 128: 'icons/icon128.png' },
     },
     icons: { 16: 'icons/icon16.png', 32: 'icons/icon32.png', 48: 'icons/icon48.png', 128: 'icons/icon128.png' },
@@ -68,13 +78,20 @@ function manifest() {
     commands: {
       'toggle-overlay': {
         suggested_key: { default: 'Ctrl+Shift+L', mac: 'Command+Shift+L' },
-        description: 'Toggle LyricVibe lyrics overlay',
+        description: 'Toggle Kinetic Lyrics overlay',
       },
     },
     web_accessible_resources: [
       { resources: ['fonts/*.woff2'], matches: ['<all_urls>'] },
     ],
   };
+  if (selfHosted) {
+    // Self-hosted channel: Chrome uses `key` for the stable CRX extension ID (matching the CRX
+    // signature) and `update_url` to poll the GitHub Pages update manifest.
+    m.key = extensionPublicKey();
+    m.update_url = UPDATE_URL;
+  }
+  return m;
 }
 
 function copyStatic() {
@@ -111,5 +128,5 @@ if (watch) {
   console.log('[build] watching...');
 } else {
   await Promise.all(entries.map((e) => build({ ...common, ...e })));
-  console.log('[build] done ->', out);
+  console.log(`[build] done${selfHosted ? ' (self-hosted channel)' : ''} ->`, out);
 }

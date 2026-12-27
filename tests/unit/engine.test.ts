@@ -54,6 +54,7 @@ describe('buildSnapshot - before first line', () => {
       lineProgress: 0,
       wordIndex: -1,
       wordStates: [],
+      wordProgress: 0,
       wipeProgress: 0,
       durationMs: 20_000,
       playing: true,
@@ -98,16 +99,70 @@ describe('buildSnapshot - line timing', () => {
     expect(w0.wordStates).toEqual(['active', 'upcoming', 'upcoming', 'upcoming']);
     expect(w0.wordIndex).toBe(0);
     expect(w0.wipeProgress).toBe(0);
+    expect(w0.wordProgress).toBe(0);
 
     const w1mid = buildSnapshot(lines, 3500, { offsetMs: 0 });
     expect(w1mid.wordStates).toEqual(['done', 'active', 'upcoming', 'upcoming']);
     expect(w1mid.wordIndex).toBe(1);
+    expect(w1mid.wordProgress).toBeCloseTo(0.5, 5);
     expect(w1mid.wipeProgress).toBeCloseTo((1 + 0.5) / 4, 5);
 
     const last = buildSnapshot(lines, 5599, { offsetMs: 0 });
     expect(last.wordStates).toEqual(['done', 'done', 'done', 'active']);
     expect(last.wordIndex).toBe(3);
     expect(last.wipeProgress).toBeCloseTo((3 + 0.599) / 4, 5);
+  });
+
+  it('reports wordProgress as progress through the active word only', () => {
+    // words at [2000,3000) [3000,4000) [4000,5000) [5000,6000)
+    expect(buildSnapshot(lines, 2250, { offsetMs: 0 }).wordProgress).toBeCloseTo(0.25, 5);
+    expect(buildSnapshot(lines, 2999, { offsetMs: 0 }).wordProgress).toBeCloseTo(0.999, 3);
+    // Exactly on a boundary the next word is active at progress 0.
+    expect(buildSnapshot(lines, 3000, { offsetMs: 0 }).wordProgress).toBe(0);
+    const lastWord = buildSnapshot(lines, 5650, { offsetMs: 0 });
+    expect(lastWord.wordStates).toEqual(['done', 'done', 'done', 'active']);
+    expect(lastWord.wordProgress).toBeCloseTo(0.65, 5);
+    // A line whose final word already finished has no active word -> progress 0.
+    const finished: LyricLine = { ...makeLine(0, 1000), clearAtMs: 5900 };
+    const afterWords = buildSnapshot([finished], 5050, { offsetMs: 0 });
+    expect(afterWords.lineVisible).toBe(true);
+    expect(afterWords.wordStates).toEqual(['done', 'done', 'done', 'done']);
+    expect(afterWords.wordIndex).toBe(3);
+    expect(afterWords.wordProgress).toBe(0);
+    // A line with no words has no active word.
+    const noWords: LyricLine = { ...makeLine(0, 1000), words: [], clearAtMs: 5000, endMs: 5000 };
+    expect(buildSnapshot([noWords], 2000, { offsetMs: 0 }).wordProgress).toBe(0);
+  });
+
+  it('reports wordProgress 0 (not NaN) for zero-length words and lines starting with them', () => {
+    // A zero-length word at the line start is immediately done; the next word is upcoming.
+    const zero: LyricLine = {
+      ...makeLine(0, 1000),
+      words: [
+        { text: 'a', startMs: 1000, endMs: 1000 },
+        { text: 'b', startMs: 2000, endMs: 3000 },
+      ],
+      clearAtMs: 3100,
+    };
+    const snap = buildSnapshot([zero], 1000, { offsetMs: 0 });
+    expect(snap.wordStates).toEqual(['done', 'upcoming']);
+    expect(snap.wordIndex).toBe(0);
+    expect(snap.wordProgress).toBe(0);
+
+    // A zero-length word at the end of a line is done on its boundary and never yields NaN.
+    const tailZero: LyricLine = {
+      ...makeLine(0, 1000),
+      words: [
+        { text: 'a', startMs: 1000, endMs: 1500 },
+        { text: 'b', startMs: 2000, endMs: 2000 },
+      ],
+      clearAtMs: 2600,
+    };
+    const atBoundary = buildSnapshot([tailZero], 2000, { offsetMs: 0 });
+    expect(atBoundary.wordStates).toEqual(['done', 'done']);
+    expect(atBoundary.wordIndex).toBe(1);
+    expect(atBoundary.wordProgress).toBe(0);
+    expect(atBoundary.wipeProgress).toBeGreaterThan(0);
   });
 
   it('marks all words done and progress 1 at line end', () => {

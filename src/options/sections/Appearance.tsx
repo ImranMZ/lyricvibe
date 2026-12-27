@@ -50,7 +50,9 @@ export function Toggle({ label, hint, checked, onChange, id }: ToggleProps) {
 }
 
 function rendererBadge(theme: ThemeDef): string {
-  return theme.renderer === 'flow' ? 'Flow rail' : 'Stage';
+  if (theme.renderer === 'flow') return 'Flow rail';
+  if (theme.renderer === 'kinetic') return 'Kinetic';
+  return 'Stage';
 }
 
 /** Appearance: theme gallery, font scale with live demo, overlay toggles and reduced motion. */

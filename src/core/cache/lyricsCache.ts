@@ -2,10 +2,10 @@ import type { LyricsProvider } from '../lyrics/model';
 import type { CacheSummary } from '../messaging';
 import { CACHE_PREFIX, type StorageAreaLike } from '../storage';
 
-const PROVIDERS: readonly LyricsProvider[] = ['LRCLIB', 'lyrics.ovh', 'NetEase'];
+const PROVIDERS: readonly LyricsProvider[] = ['NetEase'];
 
 export function parseProvider(v: unknown): LyricsProvider {
-  return typeof v === 'string' && (PROVIDERS as readonly string[]).includes(v) ? (v as LyricsProvider) : 'LRCLIB';
+  return typeof v === 'string' && (PROVIDERS as readonly string[]).includes(v) ? (v as LyricsProvider) : 'NetEase';
 }
 
 export interface CacheEntry {

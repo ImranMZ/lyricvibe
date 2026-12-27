@@ -7,7 +7,7 @@ export async function injectBridge(tabId: number): Promise<void> {
   });
 }
 
-/** Inject the ISOLATED-world overlay content script (idempotent: overlay guards itself). */
+/** Inject the ISOLATED-world overlay content script (re-injection replaces any previous instance). */
 export async function injectOverlay(tabId: number): Promise<void> {
   await chrome.scripting.executeScript({
     target: { tabId },

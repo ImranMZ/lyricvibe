@@ -20,9 +20,9 @@ async function sendPopup(req: PopupRequest): Promise<PopupResponse> {
     if (res && typeof res === 'object' && typeof (res as PopupResponse).ok === 'boolean') {
       return res as PopupResponse;
     }
-    return { ok: false, error: 'No response from LyricVibe background.' };
+    return { ok: false, error: 'No response from Kinetic Lyrics background.' };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Could not reach LyricVibe.' };
+    return { ok: false, error: err instanceof Error ? err.message : 'Could not reach Kinetic Lyrics.' };
   }
 }
 
@@ -164,9 +164,9 @@ function Popup() {
         <header class="pop-head">
           <div class="pop-brand">
             <span class="pop-logo" aria-hidden="true">
-              L
+              K
             </span>
-            LyricVibe
+            Kinetic Lyrics
           </div>
         </header>
         <section class="pop-card">
@@ -194,9 +194,9 @@ function Popup() {
       <header class="pop-head">
         <div class="pop-brand">
           <span class="pop-logo" aria-hidden="true">
-            L
+            K
           </span>
-          LyricVibe
+          Kinetic Lyrics
         </div>
         <span class="pop-site" data-active={active ? 'true' : 'false'}>
           <span class="pop-site-dot" aria-hidden="true" />

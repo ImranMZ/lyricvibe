@@ -90,7 +90,7 @@ export class ErrorCard {
       }, 1000);
     } else if (opts.kind === 'not-found') {
       this.hintEl.hidden = false;
-      this.hintEl.textContent = 'LyricVibe stays active and will automatically pick up the next song.';
+      this.hintEl.textContent = 'Kinetic Lyrics stays active and will automatically pick up the next song.';
     } else {
       this.hintEl.hidden = true;
       this.hintEl.textContent = '';

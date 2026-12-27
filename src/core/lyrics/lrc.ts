@@ -3,7 +3,11 @@ import type { ParsedLrc, ParsedLrcLine, RawWord } from './model';
 const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g;
 const TIMESTAMP_RE = /^(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?$/;
 const WORD_TAG_RE = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/g;
-const LATIN_OR_DIGIT = /[A-Za-z0-9\u00C0-\u024F]/;
+const CJK_EDGE = /[\u1100-\u11FF\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/;
+const WORD_START = /^[\p{L}\p{N}]/u;
+/** NetEase YRC line header: `[lineStartMs,lineDurationMs]` followed by `(startMs,durationMs,flag)text`. */
+const YRC_HEADER_RE = /^\[(\d+),(\d+)\]\s*(.*)$/;
+const YRC_WORD_RE = /\((\d+),(\d+),-?\d+\)/g;
 
 export function cleanLyricText(text: string): string {
   return text.normalize('NFC').replace(ZERO_WIDTH, '').replace(/\s+/g, ' ').trim();
@@ -29,24 +33,46 @@ function parseTimestamp(content: string): number | null {
 }
 
 /**
- * Join word tokens into readable text. Spaces are inserted between Latin/digit tokens (and between a
- * Latin token and a neighbouring punctuation token), but never between CJK tokens.
+ * Join word tokens into readable text. A space is inserted before any token starting with a
+ * letter/digit unless both edge characters are CJK (CJK stays unspaced). Punctuation-starting
+ * tokens attach to the previous word. This keeps Latin, Arabic/Urdu, Cyrillic, etc. readable.
  */
 export function joinWordTexts(tokens: string[]): string {
   let out = '';
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
+  for (const tok of tokens) {
     if (!tok) continue;
     if (out.length > 0) {
       const prevLast = out.slice(-1);
-      // Insert a space only when at least one side is Latin/digit; CJK stays unspaced and
-      // punctuation tokens stay attached to the previous word.
-      const nextIsPunct = !LATIN_OR_DIGIT.test(tok.charAt(0));
-      if (!nextIsPunct && (LATIN_OR_DIGIT.test(prevLast) || LATIN_OR_DIGIT.test(tok.charAt(0)))) out += ' ';
+      const nextFirst = tok.charAt(0);
+      const cjkPair = CJK_EDGE.test(prevLast) && CJK_EDGE.test(nextFirst);
+      if (WORD_START.test(tok) && !cjkPair) out += ' ';
     }
     out += tok;
   }
   return cleanLyricText(out);
+}
+
+/** Parse a NetEase YRC word-timed line body into raw words (absolute ms timestamps). */
+function parseYrcWords(content: string, offsetMs: number, lineStartMs: number): RawWord[] | undefined {
+  YRC_WORD_RE.lastIndex = 0;
+  const matches = Array.from(content.matchAll(YRC_WORD_RE));
+  if (matches.length === 0) return undefined;
+  const shift = (t: number) => Math.max(0, t - offsetMs);
+  const words: RawWord[] = [];
+  const pre = cleanLyricText(content.slice(0, matches[0].index ?? 0));
+  if (pre) words.push({ text: pre, timeMs: shift(lineStartMs) });
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i];
+    const startIdx = (m.index ?? 0) + m[0].length;
+    const endIdx = i + 1 < matches.length ? (matches[i + 1].index ?? content.length) : content.length;
+    const text = cleanLyricText(content.slice(startIdx, endIdx));
+    if (!text) continue;
+    const dur = parseInt(m[2], 10);
+    const word: RawWord = { text, timeMs: shift(parseInt(m[1], 10)) };
+    if (Number.isFinite(dur) && dur > 0) word.durationMs = dur;
+    words.push(word);
+  }
+  return words.length > 0 ? words : undefined;
 }
 
 function parseWordTags(content: string, lineTimeMs: number, offsetMs: number): RawWord[] | undefined {
@@ -93,6 +119,26 @@ export function parseLrc(raw: string): ParsedLrc {
       continue;
     }
 
+    // NetEase YRC word-timed line: `[startMs,durationMs](wStart,wDur,flag)word ...`.
+    const yrcMatch = YRC_HEADER_RE.exec(trimmed);
+    if (yrcMatch) {
+      const lineStartMs = parseInt(yrcMatch[1], 10);
+      const body = yrcMatch[3].trim();
+      const startMs = Math.max(0, lineStartMs - offsetMs);
+      const yrcWords = body ? parseYrcWords(body, offsetMs, lineStartMs) : undefined;
+      if (yrcWords) {
+        const text = joinWordTexts(yrcWords.map((w) => w.text));
+        if (text) {
+          collected.push({ startMs, text, words: yrcWords });
+          hasWordTiming = true;
+        }
+      } else if (body) {
+        const text = cleanLyricText(body);
+        if (text) collected.push({ startMs, text });
+      }
+      continue;
+    }
+
     // Leading bracket tags.
     const tags: string[] = [];
     let rest = trimmed;
@@ -123,7 +169,10 @@ export function parseLrc(raw: string): ParsedLrc {
       let words: RawWord[] | undefined;
       if (rawWords) {
         const delta = startMs - Math.max(0, times[0] - offsetMs);
-        words = rawWords.map((w) => ({ text: w.text, timeMs: Math.max(0, w.timeMs + delta) }));
+        words = rawWords.map((w) => ({
+          ...w,
+          timeMs: Math.max(0, w.timeMs + delta),
+        }));
         hasWordTiming = true;
       }
       collected.push({ startMs, text, words });

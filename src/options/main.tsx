@@ -104,7 +104,7 @@ function App() {
   if (!settings) {
     return (
       <div class="opt-root">
-        <div class="opt-loading">Loading LyricVibe settings…</div>
+        <div class="opt-loading">Loading Kinetic Lyrics settings…</div>
       </div>
     );
   }
@@ -117,10 +117,10 @@ function App() {
         <aside class="opt-side">
           <div class="opt-brand">
             <span class="opt-logo" aria-hidden="true">
-              L
+              K
             </span>
             <div>
-              <div class="opt-brand-name">LyricVibe</div>
+              <div class="opt-brand-name">Kinetic Lyrics</div>
               <div class="opt-brand-sub">Settings · v2</div>
             </div>
           </div>
@@ -153,7 +153,7 @@ function App() {
           <header class="opt-hero">
             <h1>Make lyrics feel like yours</h1>
             <p>
-              Every change is saved immediately to this browser and applied live to any LyricVibe
+              Every change is saved immediately to this browser and applied live to any Kinetic Lyrics
               overlay already on screen.
             </p>
             <span class="opt-save-note">
@@ -169,8 +169,8 @@ function App() {
           )}
 
           <AppearanceSection settings={settings} onSave={onSave} />
-          <SourcesSection settings={settings} onSave={onSave} />
-          <SyncSection />
+          <SourcesSection />
+          <SyncSection settings={settings} onSave={onSave} />
           <CacheSection />
           <ShortcutsSection />
           <AboutSection />

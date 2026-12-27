@@ -53,10 +53,14 @@ export function composeLayers(words: WordToken[], role: LineRole): LayerSpec[] {
   return [{ kind: 'main', wordStart: 0, wordEnd: n }];
 }
 
-function clearAtFor(startMs: number, endMs: number): number {
-  const span = Math.max(0, endMs - startMs);
-  const candidate = startMs + Math.max(1500, Math.round(span * 0.92));
-  return candidate <= endMs - 200 ? candidate : endMs;
+/** How long a synced line lingers after its final word finishes singing (unless the next line starts sooner). */
+export const CLEAR_TAIL_MS = 500;
+
+function clearAtFor(startMs: number, endMs: number, words: WordToken[]): number {
+  if (words.length === 0) return endMs;
+  const lastEnd = words[words.length - 1].endMs;
+  const candidate = Math.max(startMs + 400, lastEnd + CLEAR_TAIL_MS);
+  return Math.min(endMs, candidate);
 }
 
 export interface PrepareOptions {
@@ -92,7 +96,7 @@ export function prepareLyrics(parsed: ParsedLrc, opts: PrepareOptions = {}): Lyr
         index: i,
         startMs,
         endMs,
-        clearAtMs: clearAtFor(startMs, endMs),
+        clearAtMs: clearAtFor(startMs, endMs, words),
         text,
         words,
         hasExplicitWordTiming: !!cur.words && cur.words.length > 0,

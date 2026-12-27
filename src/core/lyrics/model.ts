@@ -28,13 +28,12 @@ export interface LyricLine {
   source: 'enhanced' | 'line' | 'plain';
 }
 
-export type LyricsProvider = 'LRCLIB' | 'lyrics.ovh' | 'NetEase';
+/** Kinetic Lyrics sources all lyrics from NetEase Cloud Music. */
+export type LyricsProvider = 'NetEase';
 
-/** Display name for a lyrics provider id (unknown/legacy values fall back to LRCLIB). */
-export function providerLabel(provider: string): string {
-  if (provider === 'lyrics.ovh') return 'lyrics.ovh';
-  if (provider === 'NetEase') return 'NetEase';
-  return 'LRCLIB';
+/** Display name for a lyrics provider id (legacy/unknown values fall back to NetEase). */
+export function providerLabel(_provider: string): string {
+  return 'NetEase';
 }
 
 export interface LyricsDoc {
@@ -55,10 +54,12 @@ export interface TrackInfo {
   trackKey: string;
 }
 
-/** Raw word with a start timestamp only (as parsed from enhanced LRC). */
+/** Raw word with a start timestamp (and an optional duration from NetEase YRC word timing). */
 export interface RawWord {
   text: string;
   timeMs: number;
+  /** Sung duration in ms when the source provides it (YRC). */
+  durationMs?: number;
 }
 
 export interface ParsedLrcLine {

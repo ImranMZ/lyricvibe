@@ -15,7 +15,7 @@ function input(trackKey: string, extra: Partial<CacheEntryInput> = {}): CacheEnt
     title: `Title ${trackKey}`,
     artist: `Artist ${trackKey}`,
     album: 'Album',
-    provider: 'LRCLIB',
+    provider: 'NetEase',
     synced: true,
     rawSynced: '[00:01.00]line\n[00:04.00]line two',
     rawPlain: longPlain,
@@ -58,7 +58,7 @@ describe('LyricsCache - memory tier', () => {
     const list = await cache.list();
     expect(list.map((e) => e.trackKey)).toEqual(['b|two', 'a|one']);
     expect(list[0].bytes).toBeGreaterThan(0);
-    expect(list[0]).toMatchObject({ title: 'Title b|two', artist: 'Artist b|two', provider: 'LRCLIB', synced: true });
+    expect(list[0]).toMatchObject({ title: 'Title b|two', artist: 'Artist b|two', provider: 'NetEase', synced: true });
   });
 
   it('deletes and clears entries', async () => {
@@ -126,7 +126,7 @@ describe('LyricsCache - session and local tiers', () => {
     const minimal = await cache.get('minimal|entry');
     expect(minimal).toMatchObject({
       trackKey: 'minimal|entry',
-      provider: 'LRCLIB',
+      provider: 'NetEase',
       synced: false,
       rawSynced: '',
       rawPlain: 'hello',

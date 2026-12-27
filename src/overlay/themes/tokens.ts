@@ -1,7 +1,7 @@
 import type { LineRole } from '../../core/lyrics/model';
 import type { ThemeId } from '../../core/themes';
 
-export type RendererKind = 'stage' | 'flow';
+export type RendererKind = 'stage' | 'flow' | 'kinetic';
 export type EnterKind = 'slam' | 'rise' | 'pop' | 'slide' | 'fade';
 export type KaraokeKind = 'wipe' | 'underline' | 'glow';
 
@@ -22,10 +22,8 @@ export interface ThemeDef {
   /** CSS custom properties applied inline on `.lvx-root[data-theme]`. */
   tokens: Record<string, string>;
   motion: MotionPreset;
-  /** Deterministic per-role layout order (stage renderer). */
+  /** Deterministic per-role layout order (stage/kinetic renderers). */
   layoutCycle?: Partial<Record<LineRole, string[]>>;
-  /** Visual lead bias in ms (negative = earlier). */
-  leadBiasMs?: number;
   /** Sample lyric used by the options gallery and previews. */
   sample: string;
 }
@@ -38,6 +36,7 @@ const FONT = {
   unbounded: "'lvx-unbounded', 'Segoe UI', system-ui, sans-serif",
   orbitron: "'lvx-orbitron', 'Segoe UI', system-ui, sans-serif",
   playfair: "'lvx-playfair', Georgia, 'Times New Roman', serif",
+  rtl: "'lvx-nastaliq', 'Noto Nastaliq Urdu', 'Segoe UI', Tahoma, sans-serif",
 } as const;
 
 const baseTokens: Record<string, string> = {
@@ -51,6 +50,9 @@ const baseTokens: Record<string, string> = {
   '--lvx-text-transform': 'none',
   '--lvx-letter-spacing': '0em',
   '--lvx-line-height': '1.12',
+  // Font + tall line box for RTL scripts (Urdu, Arabic, Persian, Hebrew) — Nastaliq needs room.
+  '--lvx-font-rtl': FONT.rtl,
+  '--lvx-line-height-rtl': '1.9',
   '--lvx-shadow': '0 4px 18px rgba(0,0,0,.65)',
   '--lvx-glow': 'none',
   '--lvx-stroke': '0px transparent',
@@ -75,6 +77,38 @@ function makeTheme(def: Omit<ThemeDef, 'tokens'> & { tokens?: Record<string, str
 }
 
 export const THEMES: Record<ThemeId, ThemeDef> = {
+  kinetic: makeTheme({
+    id: 'kinetic',
+    label: 'Kinetic',
+    description: 'Wallpaper-Engine energy. Word-by-word spring pops, gradient glow and drifting light.',
+    renderer: 'kinetic',
+    tokens: {
+      '--lvx-fg': '#f8faff',
+      '--lvx-accent': '#ff5fd2',
+      '--lvx-accent2': '#4de8ff',
+      '--lvx-muted': 'rgba(248,250,255,.5)',
+      '--lvx-support': 'rgba(248,250,255,.8)',
+      '--lvx-font': FONT.dm,
+      '--lvx-font-weight': '800',
+      '--lvx-letter-spacing': '-0.01em',
+      '--lvx-line-height': '1.1',
+      '--lvx-shadow': '0 4px 26px rgba(4,8,30,.65)',
+      '--lvx-glow': '0 0 32px rgba(255,95,210,.45), 0 0 64px rgba(77,232,255,.25)',
+      '--lvx-panel-bg': 'rgba(10,12,34,.76)',
+      '--lvx-panel-border': 'rgba(120,200,255,.38)',
+      '--lvx-backdrop': 'radial-gradient(ellipse at 50% 55%, rgba(10,12,40,.46), rgba(6,8,26,.2) 55%, rgba(3,4,16,.7) 100%)',
+      '--lvx-card-bg': 'rgba(10,12,34,.9)',
+      '--lvx-word-active-scale': '1.06',
+    },
+    motion: { enter: 'rise', enterMs: 300, exitMs: 260, ease: 'cubic-bezier(.22,1,.36,1)', wordMs: 140, karaoke: 'glow' },
+    layoutCycle: {
+      main: ['center', 'center', 'lower', 'center', 'lower'],
+      mixed: ['center', 'stack', 'center'],
+      punch: ['center', 'lower'],
+      tag: ['lower-right', 'center'],
+    },
+    sample: 'Every heartbeat lights up the night',
+  }),
   samay: makeTheme({
     id: 'samay',
     label: 'Samay',
@@ -117,7 +151,6 @@ export const THEMES: Record<ThemeId, ThemeDef> = {
       '--lvx-card-bg': 'rgba(10,14,24,.9)',
     },
     motion: { enter: 'rise', enterMs: 480, exitMs: 480, ease: 'cubic-bezier(.22,1,.36,1)', wordMs: 120, karaoke: 'underline' },
-    leadBiasMs: -20,
     sample: 'Every road is taking me back to you',
   }),
   hype: makeTheme({
@@ -165,7 +198,6 @@ export const THEMES: Record<ThemeId, ThemeDef> = {
       '--lvx-card-bg': 'rgba(74,36,54,.86)',
     },
     motion: { enter: 'fade', enterMs: 320, exitMs: 240, ease: 'cubic-bezier(.33,1,.68,1)', wordMs: 140, karaoke: 'glow' },
-    leadBiasMs: 20,
     sample: 'Stay a little longer in the quiet',
   }),
   neon: makeTheme({
@@ -312,7 +344,6 @@ export const THEMES: Record<ThemeId, ThemeDef> = {
       '--lvx-card-bg': 'rgba(24,20,16,.92)',
     },
     motion: { enter: 'fade', enterMs: 340, exitMs: 260, ease: 'cubic-bezier(.33,1,.68,1)', wordMs: 130, karaoke: 'underline' },
-    leadBiasMs: 15,
     sample: 'And the evening wore a golden dress',
   }),
   aurora: makeTheme({
@@ -408,7 +439,6 @@ export const THEMES: Record<ThemeId, ThemeDef> = {
       '--lvx-card-bg': 'rgba(18,8,44,.93)',
     },
     motion: { enter: 'pop', enterMs: 250, exitMs: 220, ease: 'cubic-bezier(.2,.9,.3,1.12)', wordMs: 115, karaoke: 'glow' },
-    leadBiasMs: 10,
     sample: 'We are stardust learning how to shine',
   }),
 };

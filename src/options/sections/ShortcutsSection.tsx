@@ -15,7 +15,7 @@ const SHORTCUTS: ShortcutDef[] = [
   { keys: ['?'], label: 'Shortcuts panel', note: 'Also opens with H; auto-closes after 8 s' },
   { keys: ['Esc'], label: 'Close panel, then hide overlay', note: 'First Esc closes the panel, second hides lyrics' },
   { keys: ['SYNC'], label: 'Reset sync offset', note: 'HUD button returns the current song to automatic timing' },
-  { keys: ['Ctrl', 'Shift', 'L'], label: 'Toggle LyricVibe overlay', note: 'Works on any page, from anywhere' },
+  { keys: ['Ctrl', 'Shift', 'L'], label: 'Toggle Kinetic Lyrics overlay', note: 'Works on any page, from anywhere' },
 ];
 
 /** Shortcuts: read-only reference table matching the in-overlay shortcuts panel. */
@@ -63,10 +63,10 @@ export function ShortcutsSection() {
         </span>
         <div>
           <strong>Global toggle shortcut:</strong> <span class="opt-code">Ctrl+Shift+L</span> shows
-          or hides LyricVibe on the current tab. To rebind it (or the macOS{' '}
+          or hides Kinetic Lyrics on the current tab. To rebind it (or the macOS{' '}
           <span class="opt-code">Command+Shift+L</span> equivalent), open{' '}
           <span class="opt-code">chrome://extensions/shortcuts</span> in Chrome and edit the
-          “Toggle LyricVibe lyrics overlay” command.
+          “Toggle Kinetic Lyrics overlay” command.
         </div>
       </div>
     </section>

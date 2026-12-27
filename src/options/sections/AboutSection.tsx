@@ -1,5 +1,3 @@
-const LRCLIB_URL = 'https://lrclib.net';
-const LYRICS_OVH_URL = 'https://lyrics.ovh';
 const NETEASE_URL = 'https://music.163.com';
 const REPO_URL = 'https://github.com/ImranMZ/lyricvibe';
 
@@ -18,7 +16,7 @@ export function AboutSection() {
       <div class="opt-section-head">
         <div>
           <h2 id="about-title">About &amp; privacy</h2>
-          <p>LyricVibe adds a synced lyric overlay to the music and video sites you already use.</p>
+          <p>Kinetic Lyrics adds a synced lyric overlay to the music and video sites you already use.</p>
         </div>
         <span class="opt-version-pill">Version {version()}</span>
       </div>
@@ -28,7 +26,7 @@ export function AboutSection() {
           <div class="opt-about-tile">
             <h4>No account, no telemetry</h4>
             <p>
-              LyricVibe has no sign-in, no analytics, no ads and no tracking. Nothing about your
+              Kinetic Lyrics has no sign-in, no analytics, no ads and no tracking. Nothing about your
               listening or browsing is sent anywhere except the lyrics lookup described below.
             </p>
           </div>
@@ -36,19 +34,12 @@ export function AboutSection() {
             <h4>Lyrics lookups</h4>
             <p>
               When a song is detected, the track title, artist, album and duration are sent to{' '}
-              <a href={LRCLIB_URL} target="_blank" rel="noreferrer noopener">
-                LRCLIB
-              </a>{' '}
-              and, if needed,{' '}
               <a href={NETEASE_URL} target="_blank" rel="noreferrer noopener">
                 NetEase Cloud Music
               </a>{' '}
-              (when enabled in Lyrics sources) and{' '}
-              <a href={LYRICS_OVH_URL} target="_blank" rel="noreferrer noopener">
-                lyrics.ovh
-              </a>{' '}
-              over HTTPS to find lyrics. Only those three lyric services are contacted — no other
-              network requests are made.
+              over HTTPS to find lyrics. NetEase is the only lyrics service contacted — no other
+              network requests are made. Lyrics with word-level YRC timing are used when available,
+              and Urdu or Arabic-script lines are detected and rendered right-to-left.
             </p>
           </div>
           <div class="opt-about-tile">
@@ -63,10 +54,10 @@ export function AboutSection() {
           <div class="opt-about-tile">
             <h4>Minimal permissions</h4>
             <p>
-              LyricVibe asks for <span class="opt-code">activeTab</span>,{' '}
+              Kinetic Lyrics asks for <span class="opt-code">activeTab</span>,{' '}
               <span class="opt-code">scripting</span> and <span class="opt-code">storage</span>.
-              Overlay scripts are injected only into the tab where you turn lyrics on, and fonts are
-              bundled with the extension.
+              Overlay scripts are injected only into the tab where you turn lyrics on, and fonts
+              (including Noto Nastaliq Urdu for Urdu lyrics) are bundled with the extension.
             </p>
           </div>
         </div>
@@ -74,12 +65,6 @@ export function AboutSection() {
         <div class="opt-divider" />
 
         <div class="opt-about-links">
-          <a class="opt-btn" href={LRCLIB_URL} target="_blank" rel="noreferrer noopener">
-            LRCLIB ↗
-          </a>
-          <a class="opt-btn" href={LYRICS_OVH_URL} target="_blank" rel="noreferrer noopener">
-            lyrics.ovh ↗
-          </a>
           <a class="opt-btn" href={NETEASE_URL} target="_blank" rel="noreferrer noopener">
             NetEase Cloud Music ↗
           </a>
@@ -89,8 +74,8 @@ export function AboutSection() {
         </div>
 
         <p class="opt-field-hint" style={{ margin: 0 }}>
-          LyricVibe is an independent extension and is not affiliated with YouTube Music, Spotify,
-          SoundCloud or YouTube. All lyrics remain the property of their respective owners.
+          Kinetic Lyrics is an independent extension and is not affiliated with YouTube Music, Spotify,
+          SoundCloud, YouTube or NetEase. All lyrics remain the property of their respective owners.
         </p>
       </div>
     </section>

@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
 /**
- * Playwright E2E configuration for LyricVibe v2.
+ * Playwright E2E configuration for Kinetic Lyrics (lyricvibe-v2).
  *
  * Tests load the built unpacked extension from `dist/` (run `npm run build` or `npm run test:e2e`)
  * inside Playwright's bundled Chromium using the new headless mode (`channel: 'chromium'`, which

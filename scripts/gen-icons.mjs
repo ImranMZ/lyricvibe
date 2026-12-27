@@ -1,4 +1,4 @@
-// Pure-Node icon generator: renders the LyricVibe mark (amber->vermilion rounded tile with three
+// Pure-Node icon generator: renders the Kinetic Lyrics mark (amber->vermilion rounded tile with three
 // lyric bars) at 16/32/48/128 px and writes PNGs to src/assets/icons. No image libraries needed.
 import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';

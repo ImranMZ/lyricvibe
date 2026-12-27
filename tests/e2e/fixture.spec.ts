@@ -32,14 +32,16 @@ test('activates the overlay, syncs playback within 150 ms, pauses frozen, and sn
 
   const initial = await readRootState(fixture);
   expect(initial).toMatchObject({
-    theme: 'samay',
-    renderer: 'stage',
+    theme: 'kinetic',
+    renderer: 'kinetic',
     seeThrough: 'false',
     hasFlow: false,
+    hasKinetic: true,
+    kineticBlobs: 3,
     activeMomentCount: 0,
   });
 
-  // --- Playback timing: each line becomes active near (timeMs - 144 ms). ---------------
+  // --- Playback timing: each line becomes active near its timestamp (no hidden lead). -----
   await startActivationLog(fixture);
   await playAudio(fixture);
   await expect
@@ -84,6 +86,7 @@ test('activates the overlay, syncs playback within 150 ms, pauses frozen, and sn
     activeWords: before?.activeWords,
     doneWords: before?.doneWords,
     upcomingWords: before?.upcomingWords,
+    wordProgress: before?.wordProgress,
   });
 
   // --- Paused seek snaps to the target line with no entrance animation ---------------
@@ -112,14 +115,13 @@ test('nudges and persists the per-song sync offset, restores it after reload, an
   await activateOverlay(ext, tabId, fixture);
   await fixture.bringToFront();
 
-  // Baseline (no offset): 6.90 s -> line 5, 6.80 s -> line 4.
+  // Baseline (no offset, no hidden lead): 6.90 s -> line 4, 7.05 s -> line 5.
   await seekAudio(fixture, 6.9);
-  const baseline = await waitForActiveLine(fixture, 5);
-  expect(baseline.text).toBe('Sixth note in air');
-  await seekAudio(fixture, 6.8);
-  await waitForActiveLine(fixture, 4);
-  await seekAudio(fixture, 6.9);
-  await waitForActiveLine(fixture, 5);
+  const baseline = await waitForActiveLine(fixture, 4);
+  expect(baseline.text).toBe('Fifth hour is breaking');
+  await seekAudio(fixture, 7.05);
+  const onTime = await waitForActiveLine(fixture, 5);
+  expect(onTime.text).toBe('Sixth note in air');
 
   // ] ] [ -> +160 - 80 = +80 ms.
   await pressKey(fixture, ']', 2);
@@ -127,10 +129,10 @@ test('nudges and persists the per-song sync offset, restores it after reload, an
   await expect.poll(async () => readLocal(ext, OFFSET_KEY)).toBe(80);
   await expect.poll(async () => (await popupState(ext, tabId))?.offsetMs).toBe(80);
 
-  // With +80 ms the same 6.90 s position now shows line 4 (lyricTime 6.964 s).
+  // With +80 ms the same 7.05 s position now shows line 4 (lyricTime 6.97 s).
   await waitForActiveLine(fixture, 4);
-  await seekAudio(fixture, 6.97);
-  await waitForActiveLine(fixture, 5);
+  await seekAudio(fixture, 7.1);
+  await waitForActiveLine(fixture, 5); // lyricTime 7.02 s >= 7.0 s
 
   // --- Reload + reactivate: offset is restored from storage --------------------------
   await reloadFixtureAndReactivate(ext, tabId, fixture);
@@ -139,9 +141,9 @@ test('nudges and persists the per-song sync offset, restores it after reload, an
 
   await fixture.bringToFront();
   await seekAudio(fixture, 6.9);
-  await waitForActiveLine(fixture, 4); // 6.90 + 0.144 - 0.08 = 6.964 s < 7.0 s
-  await seekAudio(fixture, 6.97);
-  await waitForActiveLine(fixture, 5); // 6.97 + 0.144 - 0.08 = 7.034 s >= 7.0 s
+  await waitForActiveLine(fixture, 4); // lyricTime 6.82 s < 7.0 s
+  await seekAudio(fixture, 7.1);
+  await waitForActiveLine(fixture, 5); // lyricTime 7.02 s >= 7.0 s
 
   // --- HUD SYNC resets the song offset back to automatic timing -----------------------
   await fixture.bringToFront();
@@ -149,12 +151,13 @@ test('nudges and persists the per-song sync offset, restores it after reload, an
   await expect.poll(async () => readLocal(ext, OFFSET_KEY)).toBeUndefined();
   await expect.poll(async () => (await popupState(ext, tabId))?.offsetMs).toBe(0);
 
-  // At 6.90 s without offset the line is 5 again (7.044 s); a failed reset would keep line 4.
-  await seekAudio(fixture, 6.9);
+  // At 7.05 s without the per-song offset the line is 5 again (7.05 s >= 7.0 s); a failed
+  // reset would keep +80 ms and leave lyricTime at 6.97 s (line 4).
+  await seekAudio(fixture, 7.05);
   await waitForActiveLine(fixture, 5);
 });
 
-test('cycles themes, renders FLOW with five readable slots, and persists font scale + see-through across reload', async ({
+test('starts on Kinetic, cycles Samay and Flow, renders five readable FLOW slots, and persists font scale + see-through across reload', async ({
   ext,
   fixture,
   tabId,
@@ -163,8 +166,29 @@ test('cycles themes, renders FLOW with five readable slots, and persists font sc
   await fixture.bringToFront();
 
   await seekAudio(fixture, 7.2);
-  const staged = await waitForActiveLine(fixture, 5);
-  expect(staged.text).toBe('Sixth note in air');
+  const kineticLine = await waitForActiveLine(fixture, 5);
+  expect(kineticLine.text).toBe('Sixth note in air');
+  const kineticRoot = await readRootState(fixture);
+  expect(kineticRoot).toMatchObject({
+    theme: 'kinetic',
+    renderer: 'kinetic',
+    hasKinetic: true,
+    hasFlow: false,
+    activeMomentCount: 1,
+  });
+
+  // --- T: Kinetic -> Samay (stage renderer, snapped) ---------------------------------
+  await pressKey(fixture, 't');
+  await expect.poll(async () => (await readRootState(fixture)).theme).toBe('samay');
+  const samayRoot = await readRootState(fixture);
+  expect(samayRoot.renderer).toBe('stage');
+  expect(samayRoot.hasKinetic).toBe(false);
+  expect(samayRoot.hasFlow).toBe(false);
+  expect(samayRoot.activeMomentCount).toBe(1);
+  const samayLine = await waitForActiveLine(fixture, 5);
+  expect(samayLine.text).toBe('Sixth note in air');
+  expect(samayLine.innerOpacity).toBe('1');
+  expect(samayLine.innerTransform).toBe('none');
 
   // --- T: Samay -> Flow (teleprompter renderer) --------------------------------------
   await pressKey(fixture, 't');
@@ -172,6 +196,7 @@ test('cycles themes, renders FLOW with five readable slots, and persists font sc
   const flowRoot = await readRootState(fixture);
   expect(flowRoot.renderer).toBe('flow');
   expect(flowRoot.hasFlow).toBe(true);
+  expect(flowRoot.hasKinetic).toBe(false);
   expect(flowRoot.activeMomentCount).toBe(0);
 
   // Let any slot transitions settle before reading computed opacities.
@@ -186,14 +211,14 @@ test('cycles themes, renders FLOW with five readable slots, and persists font sc
     return slot;
   };
 
-  // Center slot = line 5 at trackTime 7.2 s with FLOW's -164 ms lead -> word 1 active.
+  // Center slot = line 5 at trackTime 7.2 s: word 0 ("Sixth", 7000-7300 ms) is active.
   const center = byPos(0);
   expect(center.text).toBe('Sixth note in air');
   expect(center.current).toBe(true);
   expect(center.opacity).toBeCloseTo(1, 2);
-  expect(center.doneWords).toBe(1);
+  expect(center.doneWords).toBe(0);
   expect(center.activeWords).toBe(1);
-  expect(center.upcomingWords).toBe(2);
+  expect(center.upcomingWords).toBe(3);
 
   // Neighbors show the surrounding lines with descending opacity, three slots on each side.
   expect(byPos(-1).text).toBe(LINES[4].text);

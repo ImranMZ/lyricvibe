@@ -32,6 +32,11 @@ function parseLetterSpacingEm(value: string | undefined): number {
   return m ? parseFloat(m[1]) : 0;
 }
 
+function parseLineHeight(value: string | undefined, fallback: number): number {
+  const n = parseFloat(value ?? '');
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
 /**
  * Teleprompter FLOW renderer: seven fixed slots arranged on a vertical rail (positions -3..3).
  * Sequential line advances shift every slot one step (CSS transitions on transform/opacity);
@@ -97,6 +102,8 @@ export class FlowRenderer {
     slot.lineIndex = EMPTY_INDEX;
     slot.dom = null;
     slot.line.replaceChildren(slot.wipeBar);
+    slot.line.dir = 'ltr';
+    slot.el.dir = 'ltr';
     slot.el.classList.remove('is-current');
   }
 
@@ -109,8 +116,10 @@ export class FlowRenderer {
     const maxHeight = Math.max(64, h * (compact ? 0.15 : 0.135));
     const tokens = this.theme.tokens;
     const family = tokens['--lvx-font'] ?? 'sans-serif';
+    const familyRtl = tokens['--lvx-font-rtl'] ?? family;
     const mainWeight = parseWeight(tokens['--lvx-font-weight'], 700);
     const letterSpacingEm = parseLetterSpacingEm(tokens['--lvx-letter-spacing']);
+    const lineHeightRtl = parseLineHeight(tokens['--lvx-line-height-rtl'], 1.9);
     let baseMax = clamp(w * (compact ? 0.058 : 0.06), 20, 52) * this.fontScale;
     if (line.role === 'punch') baseMax *= 1.05;
 
@@ -120,29 +129,37 @@ export class FlowRenderer {
         continue;
       }
       layer.el.style.display = '';
+      const rtl = layer.dir === 'rtl';
+      const layerFamily = rtl ? familyRtl : family;
       let maxFont: number;
       let maxRows: number;
       let style;
-      let lh = 1.14;
+      let lh = rtl ? lineHeightRtl : 1.14;
       if (layer.kind === 'main') {
-        style = {
-          fontFamily: family,
-          fontWeight: mainWeight,
-          textTransform: tokens['--lvx-text-transform'] ?? 'none',
-          letterSpacingEm,
-        };
+        style = rtl
+          ? { fontFamily: layerFamily, fontWeight: 700, textTransform: 'none', letterSpacingEm: 0 }
+          : {
+              fontFamily: layerFamily,
+              fontWeight: mainWeight,
+              textTransform: tokens['--lvx-text-transform'] ?? 'none',
+              letterSpacingEm,
+            };
         maxFont = baseMax;
         maxRows = compact ? 2 : 2;
       } else if (layer.kind === 'support') {
-        style = { fontFamily: family, fontWeight: 500, textTransform: 'none', letterSpacingEm: -0.005 };
+        style = rtl
+          ? { fontFamily: layerFamily, fontWeight: 700, textTransform: 'none', letterSpacingEm: 0 }
+          : { fontFamily: layerFamily, fontWeight: 500, textTransform: 'none', letterSpacingEm: -0.005 };
         maxFont = baseMax * 0.6;
         maxRows = 2;
-        lh = 1.2;
+        lh = rtl ? lineHeightRtl : 1.2;
       } else {
-        style = { fontFamily: family, fontWeight: mainWeight, textTransform: 'uppercase', letterSpacingEm: 0.08 };
+        style = rtl
+          ? { fontFamily: layerFamily, fontWeight: 700, textTransform: 'none', letterSpacingEm: 0 }
+          : { fontFamily: layerFamily, fontWeight: mainWeight, textTransform: 'uppercase', letterSpacingEm: 0.08 };
         maxFont = baseMax * 0.5;
         maxRows = 2;
-        lh = 1.15;
+        lh = rtl ? lineHeightRtl : 1.15;
       }
       const words = layer.words.map((span) => span.textContent ?? '');
       const fit = fitText({
@@ -155,7 +172,7 @@ export class FlowRenderer {
         maxRows,
         lineHeight: lh,
         gapEm: 0.22,
-        cachePrefix: `flow|${this.theme.id}|${layer.kind}|${this.fontScale.toFixed(2)}|${w}x${h}`,
+        cachePrefix: `flow|${this.theme.id}|${layer.kind}|${layer.dir}|${this.fontScale.toFixed(2)}|${w}x${h}`,
       });
       layer.el.style.fontSize = `${fit.fontSizePx}px`;
     }
@@ -170,6 +187,7 @@ export class FlowRenderer {
     slot.lineIndex = lineIndex;
     slot.line.replaceChildren(slot.wipeBar);
     slot.dom = fillLine(slot.line, line);
+    slot.el.dir = slot.dom.dir;
     // fillLine appends layers after the wipe bar; move the bar last so it paints on top.
     slot.line.appendChild(slot.wipeBar);
     this.fitSlot(slot, line);

@@ -18,10 +18,9 @@ import {
   getSettings,
   listOffsets,
   migrateV1,
+  purgeLegacyLyricsData,
   saveSettings,
-  sanitizeSettings,
   setOffset,
-  SETTINGS_KEY,
 } from '../core/storage';
 import { buildTrackFields } from '../core/track/normalize';
 import type { TrackHints } from '../core/track/hints';
@@ -39,8 +38,6 @@ const MAX_OFFSET_MS = 3000;
 const cache = new LyricsCache({ local: defaultLocalArea(), session: defaultSessionArea() });
 const negative = new NegativeCache({ area: defaultSessionArea() });
 const breakers = {
-  lrclib: new CircuitBreaker({ name: 'lrclib', threshold: 5, cooldownMs: 30_000 }),
-  ovh: new CircuitBreaker({ name: 'lyrics.ovh', threshold: 5, cooldownMs: 30_000 }),
   netease: new CircuitBreaker({ name: 'netease', threshold: 5, cooldownMs: 30_000 }),
 };
 const store = new SessionStore(defaultSessionArea());
@@ -50,6 +47,11 @@ const ready: Promise<void> = (async () => {
     await migrateV1();
   } catch {
     // migration is best-effort
+  }
+  try {
+    await purgeLegacyLyricsData();
+  } catch {
+    // one-time cache cleanup is best-effort
   }
   try {
     await negative.load();
@@ -153,18 +155,11 @@ async function handleTrack(tabId: number, hints: TrackHints, _opts: { force?: bo
 
   await setStatus(tabId, session, 'Detecting song…', 'info');
 
-  let neteaseEnabled = true;
-  try {
-    neteaseEnabled = (await getSettings()).neteaseEnabled;
-  } catch {
-    // fall back to the default (enabled)
-  }
   const outcome = await getLyricsForTrack(hints, {
     cache,
     negative,
     breakers,
     detectTimeoutMs: 28_000,
-    neteaseEnabled,
   });
 
   if (session.requestId !== requestId || !session.active) return;
@@ -207,7 +202,7 @@ async function activateTab(tabId: number): Promise<void> {
     // tab lookup failed; attempt injection anyway
   }
   if (url !== undefined && !isInjectableUrl(url)) {
-    throw new Error('LyricVibe cannot run on this page (browser or extension pages are restricted).');
+    throw new Error('Kinetic Lyrics cannot run on this page (browser or extension pages are restricted).');
   }
   await injectBridge(tabId);
   await injectOverlay(tabId);
@@ -405,14 +400,6 @@ export function registerBackground(): void {
       const s = store.get(tabId);
       if (s) store.deactivate(tabId);
     }
-  });
-
-  // Enabling NetEase should give songs that previously missed another chance right away.
-  chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== 'local' || !changes[SETTINGS_KEY]) return;
-    const before = sanitizeSettings(changes[SETTINGS_KEY].oldValue);
-    const after = sanitizeSettings(changes[SETTINGS_KEY].newValue);
-    if (!before.neteaseEnabled && after.neteaseEnabled) void negative.clear();
   });
 
   chrome.runtime.onInstalled.addListener(() => {

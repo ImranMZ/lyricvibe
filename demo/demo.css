@@ -1,0 +1,484 @@
+@font-face {
+  font-family: 'KL Demo Sans';
+  src: url('./fonts/dm-sans.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --ink: #f6f8ff;
+  --muted: rgba(226, 233, 255, 0.68);
+  --pink: #ff5fd2;
+  --cyan: #4de8ff;
+  --violet: #7c5cff;
+  --panel: rgba(10, 10, 34, 0.66);
+  --panel-border: rgba(140, 200, 255, 0.28);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: #05061a;
+  color: var(--ink);
+  font-family: 'KL Demo Sans', 'Segoe UI', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------------------------------------------------------------- scene */
+
+.scene {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(1200px 620px at 50% 78%, rgba(255, 63, 154, 0.5), transparent 62%),
+    radial-gradient(900px 520px at 12% 8%, rgba(77, 232, 255, 0.22), transparent 62%),
+    radial-gradient(900px 560px at 92% 14%, rgba(124, 92, 255, 0.32), transparent 60%),
+    linear-gradient(180deg, #04051a 0%, #0a0b3c 38%, #2a0b55 68%, #12082f 100%);
+}
+
+.stars {
+  position: absolute;
+  inset: 0 0 32% 0;
+  background-image:
+    radial-gradient(1.5px 1.5px at 8% 16%, rgba(255, 255, 255, 0.8) 50%, transparent 52%),
+    radial-gradient(1px 1px at 18% 38%, rgba(255, 255, 255, 0.55) 50%, transparent 52%),
+    radial-gradient(1.5px 1.5px at 27% 9%, rgba(180, 240, 255, 0.8) 50%, transparent 52%),
+    radial-gradient(1px 1px at 37% 26%, rgba(255, 255, 255, 0.5) 50%, transparent 52%),
+    radial-gradient(1.5px 1.5px at 49% 12%, rgba(255, 210, 250, 0.75) 50%, transparent 52%),
+    radial-gradient(1px 1px at 61% 31%, rgba(255, 255, 255, 0.55) 50%, transparent 52%),
+    radial-gradient(1.5px 1.5px at 72% 8%, rgba(180, 240, 255, 0.8) 50%, transparent 52%),
+    radial-gradient(1px 1px at 84% 24%, rgba(255, 255, 255, 0.5) 50%, transparent 52%),
+    radial-gradient(1.5px 1.5px at 93% 13%, rgba(255, 210, 250, 0.75) 50%, transparent 52%),
+    radial-gradient(1px 1px at 14% 52%, rgba(255, 255, 255, 0.35) 50%, transparent 52%),
+    radial-gradient(1px 1px at 78% 46%, rgba(255, 255, 255, 0.4) 50%, transparent 52%);
+  opacity: 0.85;
+}
+
+.sun-glow {
+  position: absolute;
+  left: 50%;
+  top: 62%;
+  width: min(74vmin, 680px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 95, 210, 0.44) 0%, rgba(255, 95, 210, 0.14) 42%, transparent 68%);
+  filter: blur(8px);
+}
+
+.sun {
+  position: absolute;
+  left: 50%;
+  top: 57%;
+  width: min(46vmin, 430px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: linear-gradient(180deg, #ffe98a 0%, #ffb45c 26%, #ff5fa2 58%, #b739ff 100%);
+  box-shadow:
+    0 0 70px rgba(255, 95, 210, 0.55),
+    0 0 160px rgba(255, 120, 140, 0.35);
+  opacity: 0.92;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 52%, transparent 52%, transparent 56%, #000 56%, #000 62%, transparent 62%, transparent 67%, #000 67%, #000 72%, transparent 72%, transparent 78%, #000 78%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 52%, transparent 52%, transparent 56%, #000 56%, #000 62%, transparent 62%, transparent 67%, #000 67%, #000 72%, transparent 72%, transparent 78%, #000 78%);
+}
+
+.horizon-glow {
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  top: 63%;
+  height: 16vh;
+  background: radial-gradient(ellipse at 50% 0%, rgba(255, 110, 190, 0.55), transparent 70%);
+  filter: blur(12px);
+}
+
+.skyline {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  display: block;
+}
+
+.skyline-back {
+  bottom: 0;
+  height: 42vh;
+  opacity: 0.9;
+}
+
+.skyline-front {
+  bottom: 0;
+  height: 31vh;
+  filter: drop-shadow(0 -10px 26px rgba(255, 95, 210, 0.2));
+}
+
+.ground-glow {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 22vh;
+  background: linear-gradient(180deg, transparent, rgba(7, 5, 26, 0.92) 78%);
+}
+
+/* ---------------------------------------------------------------- header */
+
+.demo-header {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 5;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 22px 24px 0;
+  pointer-events: none;
+}
+
+.demo-header > * {
+  pointer-events: auto;
+}
+
+.demo-brand {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+}
+
+.demo-logo {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  flex: 0 0 auto;
+  border-radius: 14px;
+  background: linear-gradient(135deg, var(--pink), var(--violet) 52%, var(--cyan));
+  color: #070716;
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  box-shadow:
+    0 10px 34px rgba(255, 95, 210, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.demo-brand-text {
+  min-width: 0;
+}
+
+.demo-eyebrow {
+  margin: 0 0 2px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #a9b8ff;
+}
+
+.demo-eyebrow span {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(77, 232, 255, 0.16);
+  border: 1px solid rgba(77, 232, 255, 0.4);
+  color: #9ff2ff;
+  letter-spacing: 0.1em;
+}
+
+.demo-brand h1 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: #fff;
+  text-shadow: 0 2px 18px rgba(3, 4, 18, 0.8);
+}
+
+.demo-artist {
+  margin-left: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.demo-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 0;
+}
+
+.demo-tags span {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(10, 12, 36, 0.52);
+  color: rgba(232, 238, 255, 0.78);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+/* ---------------------------------------------------------------- player dock */
+
+.demo-dock {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-top: 54px;
+  padding: 9px 11px;
+  border-radius: 18px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  box-shadow:
+    0 18px 48px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+}
+
+.demo-play {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--pink), var(--violet) 55%, var(--cyan));
+  color: #060716;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(255, 95, 210, 0.42);
+  transition:
+    transform 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.demo-play:hover {
+  transform: scale(1.06);
+  box-shadow: 0 10px 30px rgba(255, 95, 210, 0.55);
+}
+
+.demo-play:focus-visible,
+.demo-lyrics-btn:focus-visible,
+.demo-links a:focus-visible,
+.demo-seek:focus-visible {
+  outline: 2px solid #9ff2ff;
+  outline-offset: 2px;
+}
+
+.demo-play.is-playing {
+  background: linear-gradient(135deg, var(--cyan), var(--violet) 55%, var(--pink));
+}
+
+.demo-player-meta {
+  min-width: 168px;
+}
+
+.demo-times {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: #f2f5ff;
+}
+
+.demo-time-sep {
+  color: rgba(226, 233, 255, 0.48);
+}
+
+.demo-state {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(226, 233, 255, 0.72);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.demo-state.is-playing {
+  background: rgba(77, 232, 255, 0.16);
+  color: #9ff2ff;
+}
+
+.demo-seek {
+  display: block;
+  width: 100%;
+  height: 16px;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: var(--pink);
+  cursor: pointer;
+}
+
+.demo-lyrics-btn {
+  flex: 0 0 auto;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f2f5ff;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 750;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.demo-lyrics-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.demo-lyrics-btn[aria-pressed='false'] {
+  border-color: rgba(255, 95, 210, 0.55);
+  background: rgba(255, 95, 210, 0.18);
+  color: #ffd6f5;
+}
+
+/* ---------------------------------------------------------------- footer */
+
+.demo-footer {
+  position: fixed;
+  left: 24px;
+  right: 24px;
+  bottom: 13px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  pointer-events: none;
+}
+
+.demo-footer > * {
+  pointer-events: auto;
+}
+
+.demo-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.demo-links a {
+  color: rgba(186, 236, 255, 0.82);
+  text-decoration: none;
+  transition: color 140ms ease;
+}
+
+.demo-links a:hover {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.demo-hint {
+  margin: 0;
+  font-size: 11px;
+  color: rgba(226, 233, 255, 0.62);
+  text-align: right;
+}
+
+.demo-hint kbd {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.07);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 10px;
+  color: rgba(240, 244, 255, 0.86);
+}
+
+/* ---------------------------------------------------------------- responsive */
+
+@media (max-width: 860px) {
+  .demo-header {
+    padding: 16px 16px 0;
+  }
+
+  .demo-dock {
+    margin-top: 48px;
+  }
+
+  .demo-tags {
+    display: none;
+  }
+
+  .demo-hint {
+    display: none;
+  }
+
+  .demo-footer {
+    left: 16px;
+    right: 16px;
+  }
+}
+
+@media (max-width: 700px) {
+  .demo-artist {
+    display: none;
+  }
+
+  .demo-dock {
+    position: fixed;
+    top: 74px;
+    left: 16px;
+    right: 16px;
+    margin-top: 0;
+  }
+
+  .demo-player-meta {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .demo-brand h1 {
+    font-size: 18px;
+  }
+
+  .demo-logo {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    font-size: 21px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .demo-play,
+  .demo-links a {
+    transition: none;
+  }
+}

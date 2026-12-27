@@ -6,19 +6,15 @@ import type { CacheEntry, LyricsCache } from '../core/cache/lyricsCache';
 import type { NegativeCache } from '../core/cache/negativeCache';
 import type { CircuitBreaker } from './health';
 import type { ApiErrorCode, FetchLike } from './providers/apiFetch';
-import { fetchFromLrclib } from './providers/lrclib';
-import { fetchFromLyricsOvh } from './providers/lyricsOvh';
 import { fetchFromNetease } from './providers/netease';
 
 export interface OrchestratorDeps {
   cache: LyricsCache;
   negative: NegativeCache;
-  breakers: { lrclib: CircuitBreaker; ovh: CircuitBreaker; netease: CircuitBreaker };
+  breakers: { netease: CircuitBreaker };
   fetchImpl?: FetchLike;
   now?: () => number;
   detectTimeoutMs?: number;
-  /** Whether the optional NetEase third provider may be queried (mirrors the settings toggle). */
-  neteaseEnabled?: boolean;
 }
 
 export type LyricsOutcome =
@@ -75,8 +71,8 @@ function payloadFromRaw(
 
 /**
  * Resolve lyrics for a detected track:
- *   cache (memory -> session -> local) -> negative cache -> LRCLIB -> NetEase (when enabled) ->
- *   lyrics.ovh (plain fallback) -> persist/negative-cache.
+ *   cache (memory -> session -> local) -> negative cache -> NetEase Cloud Music (search + lyric v1
+ *   with optional word-level YRC) -> persist / negative-cache.
  * On API trouble returns `{ ok: false, kind: 'api' }` so the background can schedule auto-retry; on a
  * healthy miss returns `{ ok: false, kind: 'not-found' }` and records a negative-cache entry.
  * The whole flow is bounded by a detect deadline (default 28 s) that aborts in-flight fetches.
@@ -120,10 +116,11 @@ export async function getLyricsForTrack(
   }, timeoutMs);
   const signal = ac.signal;
   const now = deps.now ?? (() => Date.now());
-  let lastError: ApiErrorCode | null = null;
 
   try {
-    if (!deps.breakers.lrclib.allow()) {
+    if (!deps.breakers.netease.allow()) {
+      // Degraded: serve a fuzzy cache hit if one exists; otherwise report an API error so the
+      // background retries once the circuit breaker cools down.
       const fuzzy = await deps.cache.fuzzyGet(trackKey);
       if (fuzzy) return { ok: true, payload: entryToPayload(fuzzy) };
       return { ok: false, kind: 'api', code: 'SERVER' };
@@ -131,84 +128,31 @@ export async function getLyricsForTrack(
 
     const rawTitle = fields.title || fields.cleanTitle;
     const rawArtist = fields.artist;
-    const lr = await fetchFromLrclib(track, rawTitle, rawArtist, {
+    const ne = await fetchFromNetease(track, rawTitle, rawArtist, {
       signal,
-      breaker: deps.breakers.lrclib,
+      breaker: deps.breakers.netease,
       fetchImpl: deps.fetchImpl,
     });
     if (signal.aborted) return { ok: false, kind: 'api', code: timedOut ? 'TIMEOUT' : 'ABORTED' };
-    if (lr.ok) {
-      const payload = payloadFromRaw(lr.result.provider, lr.result.rawSynced, lr.result.rawPlain, track, now());
-      await deps.cache.set({
-        trackKey,
-        title: payload.track.title,
-        artist: payload.track.artist,
-        album: payload.track.album,
-        provider: payload.track.provider,
-        synced: payload.track.synced,
-        rawSynced: lr.result.rawSynced,
-        rawPlain: lr.result.rawPlain,
-      });
-      if (payload.track.synced || payload.rawPlain.trim().length > 0) return { ok: true, payload };
-    } else if (lr.kind === 'api') {
-      lastError = lr.code;
-    }
-
-    if (deps.neteaseEnabled !== false && deps.breakers.netease.allow()) {
-      const ne = await fetchFromNetease(track, rawTitle, rawArtist, {
-        signal,
-        breaker: deps.breakers.netease,
-        fetchImpl: deps.fetchImpl,
-      });
-      if (signal.aborted) return { ok: false, kind: 'api', code: timedOut ? 'TIMEOUT' : 'ABORTED' };
-      if (ne.ok) {
-        const payload = payloadFromRaw(ne.result.provider, ne.result.rawSynced, ne.result.rawPlain, track, now());
-        if (payload.track.synced || payload.rawPlain.trim().length > 0) {
-          await deps.cache.set({
-            trackKey,
-            title: payload.track.title,
-            artist: payload.track.artist,
-            album: payload.track.album,
-            provider: payload.track.provider,
-            synced: payload.track.synced,
-            rawSynced: ne.result.rawSynced,
-            rawPlain: ne.result.rawPlain,
-          });
-          return { ok: true, payload };
-        }
-      } else if (ne.kind === 'api') {
-        lastError = ne.code;
+    if (ne.ok) {
+      const payload = payloadFromRaw(ne.result.provider, ne.result.rawSynced, ne.result.rawPlain, track, now());
+      if (payload.track.synced || payload.rawPlain.trim().length > 0) {
+        await deps.cache.set({
+          trackKey,
+          title: payload.track.title,
+          artist: payload.track.artist,
+          album: payload.track.album,
+          provider: payload.track.provider,
+          synced: payload.track.synced,
+          rawSynced: ne.result.rawSynced,
+          rawPlain: ne.result.rawPlain,
+        });
+        return { ok: true, payload };
       }
+    } else if (ne.kind === 'api') {
+      return { ok: false, kind: 'api', code: ne.code };
     }
 
-    if (deps.breakers.ovh.allow()) {
-      const ovh = await fetchFromLyricsOvh(track, rawTitle, rawArtist, {
-        signal,
-        breaker: deps.breakers.ovh,
-        fetchImpl: deps.fetchImpl,
-      });
-      if (signal.aborted) return { ok: false, kind: 'api', code: timedOut ? 'TIMEOUT' : 'ABORTED' };
-      if (ovh.ok) {
-        const payload = payloadFromRaw(ovh.result.provider, ovh.result.rawSynced, ovh.result.rawPlain, track, now());
-        if (payload.track.synced || payload.rawPlain.trim().length > 0) {
-          await deps.cache.set({
-            trackKey,
-            title: payload.track.title,
-            artist: payload.track.artist,
-            album: payload.track.album,
-            provider: payload.track.provider,
-            synced: payload.track.synced,
-            rawSynced: ovh.result.rawSynced,
-            rawPlain: ovh.result.rawPlain,
-          });
-          return { ok: true, payload };
-        }
-      } else if (ovh.kind === 'api' && !lastError) {
-        lastError = ovh.code;
-      }
-    }
-
-    if (lastError) return { ok: false, kind: 'api', code: lastError };
     await deps.negative.set(trackKey);
     return { ok: false, kind: 'not-found' };
   } finally {
